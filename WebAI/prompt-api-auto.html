@@ -1,0 +1,25 @@
+<!DOCTYPE html><html><body><h1 id=o>starting</h1>
+<script>
+const log = (s) => { console.log("AUTOTEST " + s); document.getElementById('o').textContent = s; };
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+(async () => {
+  try {
+    if (!('LanguageModel' in self)) return log("NO LanguageModel global");
+    let a = "";
+    for (let i = 0; i < 60; i++) {          // poll up to ~2 min
+      a = await LanguageModel.availability();
+      log("availability[" + i + "]: " + a);
+      if (a === "available") break;
+      await sleep(2000);
+    }
+    if (a !== "available") return log("GAVE UP, final availability: " + a);
+    const s = await LanguageModel.create({
+      initialPrompts: [{role:'system', content:'You are a concise, helpful assistant.'}]
+    });
+    log("session created");
+    const r = await s.prompt("Write a sentence about Finland.");
+    log("RESULT>>> " + r + " <<<END");
+    s.destroy();
+  } catch (e) { log("ERROR " + e.name + ": " + e.message); }
+})();
+</script></body></html>

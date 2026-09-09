@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prompt API — LanguageModel</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; }
+  h1 { font-size: 22px; } h2 { font-size: 17px; margin-top: 28px; }
+  fieldset { border: 1px solid #8884; border-radius: 8px; margin: 14px 0; }
+  legend { padding: 0 6px; font-weight: 600; }
+  textarea, input, select { font: inherit; width: 100%; box-sizing: border-box; }
+  textarea { min-height: 70px; }
+  button { font: inherit; padding: 6px 14px; margin: 6px 6px 6px 0; cursor: pointer;
+           border-radius: 6px; border: 1px solid #8886; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+  .row > label { flex: 1; min-width: 120px; }
+  .out { white-space: pre-wrap; background: #8881; border: 1px solid #8884;
+         border-radius: 8px; padding: 10px; min-height: 40px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; border:1px solid #8886; font-size:12px; }
+  small { opacity: .75; } code { background:#8882; padding:1px 5px; border-radius:4px; }
+  a { color: inherit; }
+</style>
+</head>
+<body>
+<p><a href="index.html">← dashboard</a></p>
+<h1>Prompt API — <code>LanguageModel</code></h1>
+<p>Status: <span id="status" class="pill">…</span>
+   <button id="btnAvail">Check availability</button>
+   <button id="btnParams">params()</button></p>
+<div id="paramsOut"><small>—</small></div>
+
+<fieldset>
+  <legend>1. Create a session</legend>
+  <div class="row">
+    <label>System prompt<br><input id="system" value="You are a concise, helpful assistant."></label>
+  </div>
+  <div class="row">
+    <label>temperature (0–2)<br><input id="temp" type="number" step="0.1" min="0" max="2" value="0.7"></label>
+    <label>topK (1–128)<br><input id="topk" type="number" step="1" min="1" max="128" value="3"></label>
+    <button id="btnCreate">create()</button>
+    <button id="btnDestroy">destroy()</button>
+  </div>
+  <div id="createOut"><small>No session yet.</small></div>
+</fieldset>
+
+<fieldset>
+  <legend>2. Prompt</legend>
+  <textarea id="prompt">Write a haiku about the ocean.</textarea>
+  <div class="row">
+    <button id="btnPrompt">prompt()</button>
+    <button id="btnStream">promptStreaming()</button>
+    <button id="btnMeasure">measureInputUsage()</button>
+  </div>
+  <h2>Output</h2>
+  <div id="out" class="out"></div>
+  <p><small>Token usage: <span id="usage">—</span></small></p>
+</fieldset>
+
+<fieldset>
+  <legend>3. Structured output (JSON Schema)</legend>
+  <p><small>Uses <code>responseConstraint</code>. Needs the structured-output flag.</small></p>
+  <textarea id="sInput">The new phone battery lasts all day and the camera is stunning!</textarea>
+  <textarea id="sSchema">{
+  "type": "object",
+  "properties": {
+    "sentiment": { "type": "string", "enum": ["positive", "neutral", "negative"] },
+    "topics": { "type": "array", "items": { "type": "string" } }
+  },
+  "required": ["sentiment"]
+}</textarea>
+  <button id="btnStruct">prompt() with responseConstraint</button>
+  <div id="structOut" class="out"></div>
+</fieldset>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const has = 'LanguageModel' in self;
+let session = null;
+
+$('status').textContent = has ? 'LanguageModel present' : 'LanguageModel MISSING (enable AIPromptAPI)';
+
+function log(el, text, isErr) { el.textContent = text; el.style.color = isErr ? '#c00' : ''; }
+
+$('btnAvail').onclick = async () => {
+  if (!has) return log($('status'), 'LanguageModel not available', true);
+  try { $('status').textContent = 'availability: ' + await LanguageModel.availability(); }
+  catch (e) { log($('status'), e.message, true); }
+};
+
+$('btnParams').onclick = async () => {
+  if (!has) return;
+  try {
+    const p = await LanguageModel.params();
+    $('paramsOut').innerHTML = p
+      ? `<small>defaultTopK=${p.defaultTopK}, maxTopK=${p.maxTopK}, defaultTemperature=${p.defaultTemperature}, maxTemperature=${p.maxTemperature}</small>`
+      : '<small>params() returned null</small>';
+  } catch (e) { $('paramsOut').innerHTML = `<small style="color:#c00">${e.message}</small>`; }
+};
+
+$('btnCreate').onclick = async () => {
+  if (!has) return;
+  try {
+    log($('createOut'), 'Creating (may download model)…');
+    const opts = {
+      temperature: parseFloat($('temp').value),
+      topK: parseInt($('topk').value, 10),
+      initialPrompts: [{ role: 'system', content: $('system').value }],
+      monitor(m) {
+        m.addEventListener('downloadprogress', (e) =>
+          log($('createOut'), `Downloading model: ${Math.round(e.loaded * 100)}%`));
+      },
+    };
+    session = await LanguageModel.create(opts);
+    log($('createOut'),
+      `Session ready. topK=${session.topK}, temperature=${session.temperature}, inputQuota=${session.inputQuota}`);
+  } catch (e) { log($('createOut'), 'create() failed: ' + e.message, true); }
+};
+
+$('btnDestroy').onclick = () => {
+  if (session) { session.destroy(); session = null; log($('createOut'), 'Session destroyed.'); }
+};
+
+async function ensureSession() {
+  if (!session) { $('btnCreate').click(); await new Promise(r => setTimeout(r, 50)); }
+  if (!session) throw new Error('No session — click create() first.');
+  return session;
+}
+
+$('btnPrompt').onclick = async () => {
+  try {
+    const s = await ensureSession();
+    log($('out'), '…thinking…');
+    const answer = await s.prompt($('prompt').value);
+    log($('out'), typeof answer === 'string' ? answer : JSON.stringify(answer, null, 2));
+    $('usage').textContent = `${s.inputUsage} / ${s.inputQuota}`;
+  } catch (e) { log($('out'), e.message, true); }
+};
+
+$('btnStream').onclick = async () => {
+  try {
+    const s = await ensureSession();
+    $('out').textContent = '';
+    const stream = s.promptStreaming($('prompt').value);
+    for await (const chunk of stream) $('out').textContent += chunk;
+    $('usage').textContent = `${s.inputUsage} / ${s.inputQuota}`;
+  } catch (e) { log($('out'), e.message, true); }
+};
+
+$('btnMeasure').onclick = async () => {
+  try {
+    const s = await ensureSession();
+    const n = await s.measureInputUsage($('prompt').value);
+    log($('out'), `measureInputUsage() = ${n} tokens`);
+  } catch (e) { log($('out'), e.message, true); }
+};
+
+$('btnStruct').onclick = async () => {
+  try {
+    const s = await ensureSession();
+    let schema;
+    try { schema = JSON.parse($('sSchema').value); }
+    catch { return log($('structOut'), 'Schema is not valid JSON', true); }
+    log($('structOut'), '…');
+    const out = await s.prompt($('sInput').value, { responseConstraint: schema });
+    let pretty = out;
+    try { pretty = JSON.stringify(JSON.parse(out), null, 2); } catch {}
+    log($('structOut'), pretty);
+  } catch (e) { log($('structOut'), e.message, true); }
+};
+
+$('btnAvail').click();
+</script>
+</body>
+</html>

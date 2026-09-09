@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Language Detector API</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; }
+  h1 { font-size: 22px; }
+  textarea { font: inherit; width: 100%; box-sizing: border-box; min-height: 90px; }
+  button { font: inherit; padding: 6px 14px; margin: 6px 6px 6px 0; cursor: pointer; border-radius: 6px; border: 1px solid #8886; }
+  table { border-collapse: collapse; width: 100%; margin-top: 12px; }
+  th, td { border: 1px solid #8884; padding: 6px 10px; text-align: left; }
+  th { background: #8881; }
+  .bar { height: 10px; background: #4a90d9; border-radius: 5px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; border:1px solid #8886; font-size:12px; }
+  code { background:#8882; padding:1px 5px; border-radius:4px; } a { color: inherit; } .err { color:#c00; }
+</style>
+</head>
+<body>
+<p><a href="index.html">← dashboard</a></p>
+<h1>Language Detector API — <code>LanguageDetector</code></h1>
+<p>Status: <span id="status" class="pill">…</span></p>
+
+<h3>Text</h3>
+<textarea id="input">Bonjour tout le monde, comment allez-vous aujourd'hui ?</textarea>
+<p>
+  <button data-t="Hello everyone, how are you today?">Eng</button>
+  <button data-t="Hei kaikki, mitä kuuluu tänään?">Fin</button>
+  <button data-t="你好，今天过得怎么样？">Chinese</button>
+  <button data-t="हेलो सब लोग, आज आप कैसे हैं?">Hindi</button>
+  <button data-t="Bonjour tout le monde, comment allez-vous aujourd'hui ?">French</button>
+  <button data-t="Guten Morgen, wie geht es dir heute?">German</button>
+  <button data-t="こんにちは、今日は元気ですか？">Japanese</button>
+  <button data-t="Hola, ¿cómo estás hoy?">Spanish</button>
+  <button data-t="మీరు ఎలా ఉన్నారు?">Telugu</button>
+  <button data-t="how are you?  Mitä kuuluu? ">Eng+Fin</button>
+</p>
+<button id="btnRun">detect()</button>
+<div id="out"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const has = 'LanguageDetector' in self;
+$('status').textContent = has ? 'LanguageDetector present' : 'MISSING (enable LanguageDetectionAPI)';
+
+document.querySelectorAll('button[data-t]').forEach(b =>
+  b.onclick = () => { $('input').value = b.dataset.t; });
+
+$('btnRun').onclick = async () => {
+  if (!has) return;
+  const out = $('out');
+  try {
+    const a = await LanguageDetector.availability();
+    $('status').textContent = 'availability: ' + a;
+    if (a === 'unavailable') throw new Error('LanguageDetector unavailable');
+    const d = await LanguageDetector.create({
+      monitor(m){ m.addEventListener('downloadprogress', e =>
+        out.innerHTML = `Downloading: ${Math.round(e.loaded*100)}%`); }
+    });
+    out.innerHTML = '…detecting…';
+    const results = await d.detect($('input').value);
+    const rows = results.map(r => {
+      const pct = (r.confidence * 100).toFixed(1);
+      return `<tr><td><b>${r.detectedLanguage}</b></td><td>${pct}%</td>` +
+             `<td><div class="bar" style="width:${Math.max(2, r.confidence*100)}%"></div></td></tr>`;
+    }).join('');
+    out.innerHTML = `<table><thead><tr><th>language</th><th>confidence</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+    d.destroy();
+  } catch (e) { out.innerHTML = `<span class="err">${e.message}</span>`; }
+};
+</script>
+</body>
+</html>

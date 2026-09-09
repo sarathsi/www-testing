@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Summarizer API</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; }
+  h1 { font-size: 22px; }
+  textarea, input, select { font: inherit; width: 100%; box-sizing: border-box; }
+  textarea { min-height: 120px; }
+  button { font: inherit; padding: 6px 14px; margin: 6px 6px 6px 0; cursor: pointer; border-radius: 6px; border: 1px solid #8886; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .row > label { flex: 1; min-width: 130px; }
+  .out { white-space: pre-wrap; background: #8881; border: 1px solid #8884; border-radius: 8px; padding: 10px; min-height: 40px; margin-top: 12px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; border:1px solid #8886; font-size:12px; }
+  code { background:#8882; padding:1px 5px; border-radius:4px; } a { color: inherit; } small { opacity:.75; }
+</style>
+</head>
+<body>
+<p><a href="index.html">← dashboard</a></p>
+<h1>Summarizer API — <code>Summarizer</code></h1>
+<p>Status: <span id="status" class="pill">…</span></p>
+
+<div class="row">
+  <label>type<br>
+    <select id="type">
+      <option>key-points</option><option>tldr</option>
+      <option>teaser</option><option>headline</option>
+    </select></label>
+  <label>format<br>
+    <select id="format"><option>markdown</option><option>plain-text</option></select></label>
+  <label>length<br>
+    <select id="length"><option>short</option><option>medium</option><option>long</option></select></label>
+</div>
+<label>Shared context<br><input id="ctx" value="For a general, non-technical audience."></label>
+
+<h3>Input text</h3>
+<textarea id="input">The James Webb Space Telescope is a large infrared observatory launched in December 2021. Positioned about 1.5 million kilometers from Earth at the second Lagrange point, it observes the universe in infrared light, allowing it to peer through cosmic dust and see the earliest galaxies formed after the Big Bang. Its 6.5-meter segmented gold-coated mirror and sunshield the size of a tennis court enable unprecedented sensitivity. Scientists use it to study exoplanet atmospheres, star formation, and the evolution of galaxies.</textarea>
+
+<div>
+  <button id="btnSummarize">summarize()</button>
+  <button id="btnStream">summarizeStreaming()</button>
+</div>
+<div id="out" class="out"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const has = 'Summarizer' in self;
+$('status').textContent = has ? 'Summarizer present' : 'MISSING (enable AISummarizationAPI)';
+
+function opts() {
+  return { type: $('type').value, format: $('format').value, length: $('length').value,
+           sharedContext: $('ctx').value,
+           monitor(m){ m.addEventListener('downloadprogress', e =>
+             $('out').textContent = `Downloading: ${Math.round(e.loaded*100)}%`); } };
+}
+async function makeSession() {
+  const a = await Summarizer.availability(opts());
+  $('status').textContent = 'availability: ' + a;
+  if (a === 'unavailable') throw new Error('Summarizer unavailable for these options');
+  return Summarizer.create(opts());
+}
+
+$('btnSummarize').onclick = async () => {
+  if (!has) return;
+  try {
+    const s = await makeSession();
+    $('out').textContent = '…summarizing…';
+    $('out').textContent = await s.summarize($('input').value);
+    s.destroy();
+  } catch (e) { $('out').textContent = e.message; $('out').style.color = '#c00'; }
+};
+
+$('btnStream').onclick = async () => {
+  if (!has) return;
+  try {
+    const s = await makeSession();
+    $('out').textContent = ''; $('out').style.color = '';
+    for await (const chunk of s.summarizeStreaming($('input').value)) $('out').textContent += chunk;
+    s.destroy();
+  } catch (e) { $('out').textContent = e.message; $('out').style.color = '#c00'; }
+};
+</script>
+</body>
+</html>

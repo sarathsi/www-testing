@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>LanguageDetector — auto</title>
+<style>
+ body{font:14px/1.5 system-ui,sans-serif;margin:16px;background:#111;color:#eee}
+ pre{background:#000;padding:10px;border-radius:6px;white-space:pre-wrap;font-size:13px}
+ .ok{color:#5f5}.bad{color:#f77}.warn{color:#fd5}
+</style>
+<h2>LanguageDetector — auto run</h2>
+<pre id="out">starting…</pre>
+<script>
+const out = document.getElementById('out');
+const log = (m, cls) => { out.innerHTML += `\n${cls?`<span class="${cls}">`:''}${m}${cls?'</span>':''}`; };
+
+const SAMPLES = [
+  ['English',  'The quick brown fox jumps over the lazy dog every single morning.'],
+  ['French',   "Bonjour tout le monde, je suis très heureux de vous voir aujourd'hui."],
+  ['German',   'Guten Morgen, wie geht es Ihnen heute? Das Wetter ist wirklich schön.'],
+  ['Chinese',  '今天天气非常好，我们一起去公园散步吧，然后再去吃饭。'],
+  ['Arabic',   'مرحبا بالعالم، أنا سعيد جدا برؤيتك اليوم في هذا المكان الجميل.'],
+];
+
+(async () => {
+  try {
+    if (!('LanguageDetector' in self)) { log('MISSING: LanguageDetector not exposed', 'bad'); return; }
+    log('LanguageDetector present', 'ok');
+
+    // Poll availability — the model loads asynchronously after first use.
+    let a = 'unavailable';
+    for (let i = 0; i < 40; i++) {
+      a = await LanguageDetector.availability();
+      log(`availability() [${i}] -> ${a}`);
+      if (a === 'available') break;
+      if (a === 'unavailable') { log('unavailable — no model reachable', 'bad'); return; }
+      await new Promise(r => setTimeout(r, 500));
+    }
+    if (a !== 'available') { log(`gave up, still "${a}"`, 'bad'); return; }
+
+    const d = await LanguageDetector.create();
+    log('create() OK', 'ok');
+
+    for (const [name, text] of SAMPLES) {
+      const r = await d.detect(text);
+      const top = r.slice(0, 3)
+        .map(x => `${x.detectedLanguage}:${x.confidence.toFixed(3)}`).join('  ');
+      log(`${name.padEnd(8)} -> ${top}`, 'ok');
+    }
+    log('\nALL DONE — LanguageDetector working', 'ok');
+  } catch (e) {
+    log(`ERROR: ${e && e.name}: ${e && e.message}`, 'bad');
+  }
+})();
+</script>

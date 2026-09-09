@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proofreader API</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; }
+  h1 { font-size: 22px; }
+  textarea { font: inherit; width: 100%; box-sizing: border-box; min-height: 90px; }
+  button { font: inherit; padding: 6px 14px; margin: 6px 6px 6px 0; cursor: pointer; border-radius: 6px; border: 1px solid #8886; }
+  label.chk { display: inline-block; margin-right: 16px; }
+  .out { white-space: pre-wrap; background: #8881; border: 1px solid #8884; border-radius: 8px; padding: 10px; min-height: 40px; margin-top: 12px; }
+  table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+  th, td { border: 1px solid #8884; padding: 6px 8px; text-align: left; font-size: 14px; }
+  th { background: #8881; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; border:1px solid #8886; font-size:12px; }
+  code { background:#8882; padding:1px 5px; border-radius:4px; } a { color: inherit; } ins { color:#0a0; } del { color:#c00; }
+</style>
+</head>
+<body>
+<p><a href="index.html">← dashboard</a></p>
+<h1>Proofreader API — <code>Proofreader</code></h1>
+<p>Status: <span id="status" class="pill">…</span></p>
+
+<label class="chk"><input type="checkbox" id="types" checked> includeCorrectionTypes</label>
+<label class="chk"><input type="checkbox" id="expl" checked> includeCorrectionExplanations</label>
+
+<h3>Input text (with mistakes)</h3>
+<textarea id="input">I has went to the stor yesterday and buyed three apple. their was alot of people.</textarea>
+<button id="btnRun">proofread()</button>
+
+<h3>Corrected</h3>
+<div id="corrected" class="out"></div>
+
+<h3>Corrections</h3>
+<div id="corrections"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const has = 'Proofreader' in self;
+$('status').textContent = has ? 'Proofreader present' : 'MISSING (enable AIProofreadingAPI)';
+
+$('btnRun').onclick = async () => {
+  if (!has) return;
+  const corrected = $('corrected'), table = $('corrections');
+  try {
+    const opts = {
+      includeCorrectionTypes: $('types').checked,
+      includeCorrectionExplanations: $('expl').checked,
+      monitor(m){ m.addEventListener('downloadprogress', e =>
+        corrected.textContent = `Downloading: ${Math.round(e.loaded*100)}%`); }
+    };
+    const a = await Proofreader.availability(opts);
+    $('status').textContent = 'availability: ' + a;
+    if (a === 'unavailable') throw new Error('Proofreader unavailable');
+    const p = await Proofreader.create(opts);
+    corrected.style.color = ''; corrected.textContent = '…proofreading…';
+    const res = await p.proofread($('input').value);
+    corrected.textContent = res.correctedInput || '(no correctedInput returned)';
+
+    const rows = (res.corrections || []).map(c =>
+      `<tr><td>${c.startIndex}–${c.endIndex}</td><td>${c.type ?? ''}</td>` +
+      `<td>${(c.correction ?? '').replace(/</g,'&lt;')}</td>` +
+      `<td>${(c.explanation ?? '').replace(/</g,'&lt;')}</td></tr>`).join('');
+    table.innerHTML = rows
+      ? `<table><thead><tr><th>range</th><th>type</th><th>correction</th><th>explanation</th></tr></thead><tbody>${rows}</tbody></table>`
+      : '<small>No corrections array returned.</small>';
+    p.destroy();
+  } catch (e) { corrected.style.color = '#c00'; corrected.textContent = e.message; table.innerHTML = ''; }
+};
+</script>
+</body>
+</html>

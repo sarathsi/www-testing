@@ -1,0 +1,48 @@
+<!DOCTYPE html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>WebGPU probe</title><style>body{font:15px system-ui;padding:16px}pre{white-space:pre-wrap;background:#8882;padding:10px;border-radius:6px}</style></head>
+<body><h2>WebGPU capability probe</h2><pre id=o>probing…</pre>
+<script>
+const o=document.getElementById('o'); const L=[];
+const say=s=>{L.push(s);o.textContent=L.join('\n');};
+(async()=>{
+  say("navigator.gpu: " + (('gpu' in navigator) ? "PRESENT" : "MISSING"));
+  if(!('gpu' in navigator)) return;
+  try{
+    const ad = await navigator.gpu.requestAdapter();
+    if(!ad){ say("requestAdapter() -> null"); return; }
+    const i = ad.info || {};
+    say("adapter.vendor: "+(i.vendor??"?")+"  architecture: "+(i.architecture??"?"));
+    say("adapter.device: "+(i.device??"?")+"  description: "+(i.description??"?"));
+    const feats=[...ad.features].sort();
+    say("features ("+feats.length+"): "+feats.join(", "));
+    say("shader-f16: "+(ad.features.has('shader-f16')?"YES (fp16 math available)":"NO"));
+    const L2=ad.limits;
+    say("maxStorageBufferBindingSize: "+L2.maxStorageBufferBindingSize+" ("+(L2.maxStorageBufferBindingSize/1048576).toFixed(0)+" MB)");
+    say("maxBufferSize: "+L2.maxBufferSize+" ("+(L2.maxBufferSize/1048576).toFixed(0)+" MB)");
+    say("maxComputeWorkgroupStorageSize: "+L2.maxComputeWorkgroupStorageSize);
+    say("maxComputeInvocationsPerWorkgroup: "+L2.maxComputeInvocationsPerWorkgroup);
+    say("maxComputeWorkgroupSizeX: "+L2.maxComputeWorkgroupSizeX);
+    const dev = await ad.requestDevice({requiredFeatures: ad.features.has('shader-f16')?['shader-f16']:[]});
+    say("requestDevice(): OK");
+    // tiny compute dispatch to prove the pipeline works
+    const mod = dev.createShaderModule({code:`
+      @group(0) @binding(0) var<storage,read_write> b: array<f32>;
+      @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3<u32>) {
+        b[g.x] = b[g.x] * 2.0 + 1.0;
+      }`});
+    const buf = dev.createBuffer({size:256, usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
+    dev.queue.writeBuffer(buf,0,new Float32Array(64).fill(3));
+    const p = dev.createComputePipeline({layout:'auto',compute:{module:mod,entryPoint:'main'}});
+    const bg = dev.createBindGroup({layout:p.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:buf}}]});
+    const enc = dev.createCommandEncoder(); const pass=enc.beginComputePass();
+    pass.setPipeline(p); pass.setBindGroup(0,bg); pass.dispatchWorkgroups(1); pass.end();
+    const rb = dev.createBuffer({size:256,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+    enc.copyBufferToBuffer(buf,0,rb,0,256); dev.queue.submit([enc.finish()]);
+    await rb.mapAsync(GPUMapMode.READ);
+    const r = new Float32Array(rb.getMappedRange())[0];
+    say("compute dispatch: "+(r===7?"OK (3*2+1=7 verified)":"RAN but got "+r));
+    say("");
+    say(r===7 ? ">>> WebGPU COMPUTE IS USABLE FOR LLM INFERENCE <<<" : ">>> compute produced unexpected result <<<");
+  }catch(e){ say("ERROR "+e.name+": "+e.message); }
+})();
+</script></body></html>

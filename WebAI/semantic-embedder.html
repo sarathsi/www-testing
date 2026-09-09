@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Semantic Embedder API</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; }
+  h1 { font-size: 22px; }
+  textarea { font: inherit; width: 100%; box-sizing: border-box; min-height: 110px; }
+  button { font: inherit; padding: 6px 14px; margin: 6px 6px 6px 0; cursor: pointer; border-radius: 6px; border: 1px solid #8886; }
+  select { font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid #8886; }
+  table { border-collapse: collapse; width: 100%; margin-top: 12px; }
+  th, td { border: 1px solid #8884; padding: 6px 10px; text-align: left; }
+  th { background: #8881; }
+  td.sim { text-align: center; font-variant-numeric: tabular-nums; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; border:1px solid #8886; font-size:12px; }
+  code { background:#8882; padding:1px 5px; border-radius:4px; } a { color: inherit; } .err { color:#c00; }
+  .vec { font-family: ui-monospace, monospace; font-size: 12px; opacity: .8; }
+  small { opacity: .7; }
+</style>
+</head>
+<body>
+<p><a href="index.html">← dashboard</a></p>
+<h1>Semantic Embedder API — <code>SemanticEmbedder</code></h1>
+<p>Status: <span id="status" class="pill">…</span></p>
+<p><small>Enable via <code>chrome://flags#semantic-embedder-api</code> &rarr; Enabled, or
+<code>--enable-features=AIEmbeddingsAPI,AIEmbeddingsAPIForWorkers</code>.
+<br><code>--enable-blink-features=AIEmbeddingsAPI</code> is <b>not</b> enough: it exposes the JS
+interface but leaves the browser-side base::Feature off, so <code>availability()</code> returns
+<code>unavailable</code>.</small></p>
+
+<h3>Texts <small>— one per line; each line is embedded separately</small></h3>
+<textarea id="input">The cat sat on the mat.
+A feline rested upon the rug.
+Chromium is an open-source web browser project.
+The stock market closed higher today.</textarea>
+<p>
+  <button data-t="The cat sat on the mat.
+A feline rested upon the rug.
+Chromium is an open-source web browser project.
+The stock market closed higher today.">similar + unrelated</button>
+  <button data-t="How do I reset my password?
+I forgot my login credentials.
+What is the capital of Finland?
+Helsinki is the capital of Finland.">Q &amp; A pairs</button>
+  <button data-t="Bonjour tout le monde.
+Hello everyone.
+Hola a todos.">multilingual</button>
+</p>
+
+<p>
+  taskType:
+  <select id="task">
+    <option value="">(unset — use default)</option>
+    <option value="semantic-similarity" selected>semantic-similarity</option>
+    <option value="clustering">clustering</option>
+    <option value="classification">classification</option>
+    <option value="retrieval-query">retrieval-query</option>
+    <option value="retrieval-document">retrieval-document</option>
+  </select>
+</p>
+
+<button id="btnAvail">availability()</button>
+<button id="btnRun">embed() — array of strings</button>
+<button id="btnSingle">embed() — single string</button>
+<div id="out"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const has = 'SemanticEmbedder' in self;
+$('status').textContent = has ? 'SemanticEmbedder present' : 'MISSING (enable AIEmbeddingsAPI)';
+
+document.querySelectorAll('button[data-t]').forEach(b =>
+  b.onclick = () => { $('input').value = b.dataset.t; });
+
+function lines() {
+  return $('input').value.split('\n').map(s => s.trim()).filter(Boolean);
+}
+
+function embedOptions() {
+  const t = $('task').value;
+  return t ? { taskType: t } : {};
+}
+
+function cosine(a, b) {
+  let dot = 0, na = 0, nb = 0;
+  for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+  const d = Math.sqrt(na) * Math.sqrt(nb);
+  return d === 0 ? 0 : dot / d;
+}
+
+function preview(v) {
+  return Array.from(v.slice(0, 6)).map(x => x.toFixed(4)).join(', ') + ', …';
+}
+
+function simColor(s) {
+  // -1..1 -> red..green, only meaningful for similarity task types
+  const c = Math.max(0, Math.min(1, (s + 1) / 2));
+  return `hsl(${Math.round(c * 120)} 70% 45% / .25)`;
+}
+
+async function makeEmbedder(out) {
+  const a = await SemanticEmbedder.availability();
+  $('status').textContent = 'availability: ' + a;
+  if (a === 'unavailable') throw new Error('SemanticEmbedder unavailable');
+  return SemanticEmbedder.create({
+    monitor(m){ m.addEventListener('downloadprogress', e =>
+      out.innerHTML = `Downloading: ${Math.round(e.loaded*100)}%`); }
+  });
+}
+
+$('btnAvail').onclick = async () => {
+  if (!has) return;
+  try { $('status').textContent = 'availability: ' + await SemanticEmbedder.availability(); }
+  catch (e) { $('status').textContent = e.message; }
+};
+
+$('btnRun').onclick = async () => {
+  if (!has) return;
+  const out = $('out');
+  let emb;
+  try {
+    const texts = lines();
+    if (!texts.length) throw new Error('No input text');
+    emb = await makeEmbedder(out);
+    out.innerHTML = '…embedding…';
+    const t0 = performance.now();
+    const res = await emb.embed(texts, embedOptions());
+    const ms = (performance.now() - t0).toFixed(0);
+
+    const vecs = res.embeddings.map(e => e.values);
+    const dim = vecs[0] ? vecs[0].length : 0;
+
+    let html = `<p><b>${vecs.length}</b> embedding(s), <b>${dim}</b> dimensions each ` +
+               `<span class="pill">${ms} ms</span></p>`;
+
+    html += '<table><thead><tr><th>#</th><th>text</th><th>first values</th></tr></thead><tbody>' +
+      texts.map((t, i) =>
+        `<tr><td>${i}</td><td>${t}</td><td class="vec">${vecs[i] ? preview(vecs[i]) : '—'}</td></tr>`
+      ).join('') + '</tbody></table>';
+
+    if (vecs.length > 1) {
+      html += '<h3>Cosine similarity</h3><table><thead><tr><th></th>' +
+        texts.map((_, i) => `<th>${i}</th>`).join('') + '</tr></thead><tbody>' +
+        texts.map((_, i) =>
+          `<tr><th>${i}</th>` + texts.map((_, j) => {
+            const s = cosine(vecs[i], vecs[j]);
+            return `<td class="sim" style="background:${simColor(s)}">${s.toFixed(3)}</td>`;
+          }).join('') + '</tr>'
+        ).join('') + '</tbody></table>';
+    }
+
+    out.innerHTML = html;
+  } catch (e) {
+    out.innerHTML = `<span class="err">${e.name}: ${e.message}</span>`;
+  } finally {
+    if (emb) emb.destroy();
+  }
+};
+
+$('btnSingle').onclick = async () => {
+  if (!has) return;
+  const out = $('out');
+  let emb;
+  try {
+    const text = lines()[0];
+    if (!text) throw new Error('No input text');
+    emb = await makeEmbedder(out);
+    out.innerHTML = '…embedding…';
+    const res = await emb.embed(text, embedOptions());
+    const v = res.embeddings[0] && res.embeddings[0].values;
+    if (!v) throw new Error('No embedding returned');
+    out.innerHTML = `<p>Input (DOMString): <b>${text}</b></p>` +
+      `<p><b>${res.embeddings.length}</b> embedding, <b>${v.length}</b> dimensions</p>` +
+      `<p class="vec">${preview(v)}</p>`;
+  } catch (e) {
+    out.innerHTML = `<span class="err">${e.name}: ${e.message}</span>`;
+  } finally {
+    if (emb) emb.destroy();
+  }
+};
+</script>
+</body>
+</html>
