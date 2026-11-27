@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A03 · adapter.features</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>A03 · adapter.features</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Lists <code>adapter.features</code>: the optional capabilities this GPU + driver offers (half-precision floats, subgroups, texture compression formats, timestamp queries, ...).</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Features are not rounded or bucketed, so the exact list differs between GPU families and driver versions. A missing feature tells as much as a present one: on the Mate60, <code>shader-f16</code>, <code>subgroups</code> and <code>texture-compression-bc</code> are absent.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+runTest('A03', async function () {
+  const adapter = await navigator.gpu.requestAdapter();
+  const features = Array.from(adapter.features).sort();      // GPUSupportedFeatures is a Set-like object
+  show('adapter.features (' + features.length + ')', features.map(f => ({ feature: f })));
+
+  // A few well-known features, present or not
+  const watch = ['shader-f16', 'subgroups', 'timestamp-query', 'texture-compression-bc',
+                 'texture-compression-etc2', 'texture-compression-astc', 'float32-filterable', 'dual-source-blending'];
+  show('Notable features', watch.map(f => ({ feature: f, supported: adapter.features.has(f) ? 'yes' : 'NO' })),
+       ['feature', 'supported']);
+  return { features, count: features.length };
+});
+</script>
+</body>
+</html>

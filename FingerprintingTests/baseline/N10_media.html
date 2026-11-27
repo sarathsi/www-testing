@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N10 · Media codecs, hardware decoders and DRM</title>
+<link rel="stylesheet" href="../lib/style.css">
+<script src="../lib/helpers.js"></script>
+<script src="../lib/mate60_baseline.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>N10 · Media codecs, hardware decoders and DRM</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Asks which audio/video formats can be played (<code>canPlayType</code>, <code>MediaSource.isTypeSupported</code>), whether decoding H.264 / HEVC / VP9 / AV1 at 1080p and 4K is "smooth" and "power-efficient" (that means a <b>hardware decoder</b>) via <code>navigator.mediaCapabilities</code>, which DRM systems exist (Widevine, PlayReady, Huawei WisePlay, ClearKey), and the list of text-to-speech voices.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Hardware decoder support identifies the SoC (chip) family; DRM systems identify the vendor (WisePlay only on Huawei); TTS voices reveal installed language packs. Classic fingerprint, no WebGPU involved.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (baseline reference run)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const TYPES = ['video/mp4; codecs="avc1.42E01E"', 'video/mp4; codecs="avc1.640028"', 'video/mp4; codecs="hvc1.1.6.L93.B0"',
+  'video/mp4; codecs="hev1.1.6.L93.B0"', 'video/webm; codecs="vp8"', 'video/webm; codecs="vp9"', 'video/webm; codecs="vp09.02.10.10"',
+  'video/mp4; codecs="av01.0.05M.08"', 'video/mp4; codecs="dvh1.05.06"', 'video/ogg; codecs="theora"', 'audio/mp4; codecs="mp4a.40.2"',
+  'audio/mp4; codecs="ec-3"', 'audio/mp4; codecs="ac-3"', 'audio/webm; codecs="opus"', 'audio/ogg; codecs="vorbis"', 'audio/flac',
+  'audio/mpeg', 'audio/wav', 'audio/aac', 'application/vnd.apple.mpegurl', 'application/x-mpegURL'];
+const DECODE = [['h264', 'video/mp4; codecs="avc1.640028"'], ['hevc', 'video/mp4; codecs="hvc1.1.6.L120.B0"'],
+                ['vp9', 'video/webm; codecs="vp09.00.40.08"'], ['av1', 'video/mp4; codecs="av01.0.12M.08"']];
+const KEY_SYSTEMS = ['com.widevine.alpha', 'com.microsoft.playready', 'com.microsoft.playready.recommendation',
+                     'com.wiseplay.drm', 'com.chinadrm.drm', 'org.w3.clearkey', 'com.apple.fps'];
+
+runTest('N10', async function () {
+  const v = document.createElement('video');
+  const canPlay = {}, mse = {};
+  for (const t of TYPES) {
+    canPlay[t] = v.canPlayType(t) || 'no';
+    mse[t] = window.MediaSource ? MediaSource.isTypeSupported(t) : null;
+  }
+  const decode = {};
+  for (const [name, contentType] of DECODE) {
+    for (const [w, h] of [[1920, 1080], [3840, 2160]]) {
+      try {
+        const r = await navigator.mediaCapabilities.decodingInfo({ type: 'media-source',
+          video: { contentType, width: w, height: h, bitrate: 8000000, framerate: 30 } });
+        decode[name + ' ' + h + 'p'] = (r.supported ? 'supported' : 'NO') + (r.smooth ? ', smooth' : '') +
+                                       (r.powerEfficient ? ', power-efficient (HW)' : '');
+      } catch (e) { decode[name + ' ' + h + 'p'] = 'error'; }
+    }
+  }
+  const drm = {};
+  for (const ks of KEY_SYSTEMS) {
+    try {
+      await navigator.requestMediaKeySystemAccess(ks, [{ initDataTypes: ['cenc'],
+        videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }] }]);
+      drm[ks] = 'available';
+    } catch (e) { drm[ks] = 'no'; }
+  }
+  const voices = await new Promise((resolve) => {
+    if (!window.speechSynthesis) return resolve(null);
+    const list = speechSynthesis.getVoices();
+    if (list.length) return resolve(list);
+    speechSynthesis.onvoiceschanged = () => resolve(speechSynthesis.getVoices());
+    setTimeout(() => resolve(speechSynthesis.getVoices()), 1500);
+  });
+  const voiceNames = voices ? voices.map(x => x.name + ' (' + x.lang + ')').sort() : null;
+  show('Hardware decoding (mediaCapabilities)', decode);
+  show('DRM key systems', drm, null, { highlight: r => r.value === 'available' });
+  show('canPlayType / MediaSource', TYPES.map(t => ({ type: t, canPlayType: canPlay[t], MediaSource: mse[t] })));
+  show('Text-to-speech voices (' + (voiceNames ? voiceNames.length : 0) + ')', (voiceNames || []).slice(0, 30).map(n => ({ voice: n })));
+  return { canPlay, mse, decode, drm, voiceCount: voiceNames ? voiceNames.length : null,
+           voicesHash: voiceNames ? await sha256(voiceNames.join('|')) : null };
+});
+</script>
+</body>
+</html>

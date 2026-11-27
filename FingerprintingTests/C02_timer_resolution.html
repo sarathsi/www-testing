@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C02 · performance.now() and onSubmittedWorkDone timing</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>C02 · performance.now() and onSubmittedWorkDone timing</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Measures the smallest step of <code>performance.now()</code> and how long <code>queue.onSubmittedWorkDone()</code> takes for empty and busy GPU submissions. Pages use this as a fallback timer when GPU timestamps are rounded.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>If the browser allowed microsecond <code>performance.now()</code>, pages could time GPU work precisely. On the Mate60 the step is 100 µs (protected), because the page is not cross-origin isolated.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const WORK = `
+@group(0) @binding(0) var<storage, read_write> o: array<f32>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
+  var x = f32(g.x);
+  for (var k = 0u; k < 2048u; k++) { x = fma(x, 1.00001, 0.5); }
+  o[g.x] = x;
+}`;
+
+runTest('C02', async function () {
+  // 1. Smallest observable step of performance.now()
+  const steps = [];
+  let last = performance.now();
+  const end = last + 200;
+  while (steps.length < 5000 && performance.now() < end) {
+    const t = performance.now();
+    if (t !== last) { steps.push(t - last); last = t; }
+  }
+  const minStep = Math.min(...steps);
+  const result = { crossOriginIsolated: self.crossOriginIsolated, perfNowMinStepUs: +(minStep * 1000).toFixed(1),
+                   perfNowJittered: new Set(steps.map(d => d.toFixed(4))).size > 3 };
+  show('performance.now()', result);
+
+  // 2. Round-trip time of an empty submit
+  const { device } = await getDevice();
+  const empty = [];
+  for (let i = 0; i < 40; i++) {
+    const t0 = performance.now();
+    device.queue.submit([]);
+    await device.queue.onSubmittedWorkDone();
+    empty.push(performance.now() - t0);
+  }
+  // 3. Round-trip time of a busy submit
+  const buf = device.createBuffer({ size: 64 * 1024 * 4, usage: GPUBufferUsage.STORAGE });
+  const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WORK }), entryPoint: 'main' } });
+  const bindGroup = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: buf } }] });
+  const busy = [];
+  for (let i = 0; i < 30; i++) {
+    const enc = device.createCommandEncoder();
+    const p = enc.beginComputePass(); p.setPipeline(pipeline); p.setBindGroup(0, bindGroup); p.dispatchWorkgroups(1024); p.end();
+    const t0 = performance.now();
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+    busy.push(performance.now() - t0);
+  }
+  show('GPU round-trip times (ms)', [Object.assign({ what: 'empty submit' }, stats(empty)), Object.assign({ what: '1024 workgroups' }, stats(busy))]);
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

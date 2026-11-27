@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N14 · Browser-injected globals and system styles</title>
+<link rel="stylesheet" href="../lib/style.css">
+<script src="../lib/helpers.js"></script>
+<script src="../lib/mate60_baseline.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>N14 · Browser-injected globals and system styles</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Lists global JavaScript names that exist on this page but not in a clean iframe (objects injected by the browser app), and reads rendering defaults: default font family and size, the CSS system colors (<code>Canvas</code>, <code>LinkText</code>, <code>AccentColor</code>, ...) and the scrollbar width.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>On Huawei Browser the injected objects (<code>_hwbrNative</code>, <code>arkMessager</code>, ...) identify the browser in one line, independent of WebGPU. System colors and the default font reveal OS theme and version.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (baseline reference run)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const SYSTEM_COLORS = ['Canvas', 'CanvasText', 'LinkText', 'VisitedText', 'ActiveText', 'ButtonFace', 'ButtonText', 'ButtonBorder',
+  'Field', 'FieldText', 'Highlight', 'HighlightText', 'SelectedItem', 'SelectedItemText', 'Mark', 'MarkText', 'GrayText',
+  'AccentColor', 'AccentColorText'];
+const OUR_NAMES = /^(MATE60|__manualDone|__manualResult|toText|el|output|note|show|showImage|showBars|showError|stableStringify|sha256|rng|getDevice|readBuffer|readTexture|storageBuffer|compileWGSL|runCompute|catchGpuError|stats|showMate60|compareWithMate60|runTest|SYSTEM_COLORS|OUR_NAMES)$/;
+
+runTest('N14', async function () {
+  await new Promise(res => setTimeout(res, 3000));   // the browser injects some objects after load
+  const frame = document.createElement('iframe');
+  frame.style.display = 'none';
+  document.body.appendChild(frame);
+  const standard = new Set(Object.getOwnPropertyNames(frame.contentWindow));
+  const injected = Object.getOwnPropertyNames(window).filter(n => !standard.has(n) && !OUR_NAMES.test(n) && !/^\d+$/.test(n)).sort();
+
+  const probe = document.createElement('div');
+  document.body.appendChild(probe);
+  const colors = {};
+  for (const c of SYSTEM_COLORS) { probe.style.color = c; colors[c] = getComputedStyle(probe).color; }
+  const scroller = document.createElement('div');
+  scroller.style.cssText = 'width:100px;height:100px;overflow:scroll;position:absolute;top:-9999px';
+  document.body.appendChild(scroller);
+  const bodyStyle = getComputedStyle(document.body);
+  const result = {
+    injectedGlobals: injected,
+    defaultFontFamily: getComputedStyle(document.documentElement).fontFamily,
+    defaultFontSize: getComputedStyle(document.documentElement).fontSize,
+    bodyFontFamily: bodyStyle.fontFamily,
+    systemColors: colors,
+    scrollbarWidth: scroller.offsetWidth - scroller.clientWidth,
+  };
+  scroller.remove(); probe.remove();
+  show('Globals injected by the browser', injected.length ? injected.map(n => ({ global: n, type: typeof window[n] })) : [{ global: '(none)' }],
+       null, { highlight: r => r.global === '_hwbrNative' });
+  show('Rendering defaults', { defaultFontFamily: result.defaultFontFamily, defaultFontSize: result.defaultFontSize,
+                               scrollbarWidth: result.scrollbarWidth });
+  show('CSS system colors', colors);
+  return result;
+});
+</script>
+</body>
+</html>

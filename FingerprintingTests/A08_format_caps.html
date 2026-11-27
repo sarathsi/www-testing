@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A08 · Texture format capability matrix</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>A08 · Texture format capability matrix</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>For each of 82 texture formats the page tries to create a texture with different usages (sample, render, storage, 4x MSAA, copy) and checks whether WebGPU reports a validation error. It also tests storage access modes, blending, MSAA resolve and filtering. This takes a few seconds.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>The pattern of supported formats depends on the GPU and driver, and is more detailed than the feature list. It is not rounded, so it adds identifying detail.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const FORMATS = [
+  'r8unorm','r8snorm','r8uint','r8sint','r16uint','r16sint','r16float','r16unorm','r16snorm',
+  'rg8unorm','rg8snorm','rg8uint','rg8sint','r32uint','r32sint','r32float','rg16uint','rg16sint',
+  'rg16float','rg16unorm','rg16snorm','rgba8unorm','rgba8unorm-srgb','rgba8snorm','rgba8uint',
+  'rgba8sint','bgra8unorm','bgra8unorm-srgb','rgb9e5ufloat','rgb10a2uint','rgb10a2unorm',
+  'rg11b10ufloat','rg32uint','rg32sint','rg32float','rgba16uint','rgba16sint','rgba16float',
+  'rgba16unorm','rgba16snorm','rgba32uint','rgba32sint','rgba32float',
+  'stencil8','depth16unorm','depth24plus','depth24plus-stencil8','depth32float','depth32float-stencil8',
+  'bc1-rgba-unorm','bc2-rgba-unorm','bc3-rgba-unorm','bc4-r-unorm','bc5-rg-unorm','bc6h-rgb-ufloat',
+  'bc7-rgba-unorm',
+  'etc2-rgb8unorm','etc2-rgb8a1unorm','etc2-rgba8unorm','eac-r11unorm','eac-r11snorm','eac-rg11unorm',
+  'eac-rg11snorm',
+  'astc-4x4-unorm','astc-5x4-unorm','astc-5x5-unorm','astc-6x5-unorm','astc-6x6-unorm','astc-8x5-unorm',
+  'astc-8x6-unorm','astc-8x8-unorm','astc-10x5-unorm','astc-10x6-unorm','astc-10x8-unorm',
+  'astc-10x10-unorm','astc-12x10-unorm','astc-12x12-unorm','astc-4x4-unorm-srgb',
+  'r8unorm-srgb', 'r10x6bg10x6Biplanar420Unorm', 'r8bg8Biplanar420Unorm', 'rgba16norm-invalid',
+];
+const isFloatType = (f) => !/uint$|sint$/.test(f);
+
+runTest('A08', async function () {
+  const adapter = await navigator.gpu.requestAdapter();
+  const device = await adapter.requestDevice({ requiredFeatures: Array.from(adapter.features) });
+  const U = GPUTextureUsage;
+  const S = 120;   // size divisible by every compressed block size
+
+  // true if createTexture() works without a validation error
+  async function canCreate(format, usage, extra) {
+    const err = await catchGpuError(device, () => {
+      device.createTexture(Object.assign({ size: [S, S], format, usage }, extra || {})).destroy();
+    });
+    return !err;
+  }
+  const blendShader = device.createShaderModule({ code: `
+    @vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+    @fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }` });
+
+  const matrix = {};
+  for (const format of FORMATS) {
+    const r = {};
+    r.sampled = await canCreate(format, U.TEXTURE_BINDING | U.COPY_DST);
+    if (!r.sampled) { matrix[format] = { supported: false }; continue; }
+    r.render = await canCreate(format, U.RENDER_ATTACHMENT);
+    r.storage = await canCreate(format, U.STORAGE_BINDING);
+    r.msaa4 = r.render ? await canCreate(format, U.RENDER_ATTACHMENT, { sampleCount: 4 }) : false;
+    r.copySrc = await canCreate(format, U.COPY_SRC);
+    for (const access of ['read-only', 'read-write']) {
+      const err = await catchGpuError(device, () => device.createBindGroupLayout({ entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, storageTexture: { format, access } }] }));
+      r['storage_' + access] = !err;
+    }
+    if (r.render && !/depth|stencil/.test(format) && isFloatType(format)) {
+      const err = await catchGpuError(device, () => device.createRenderPipeline({ layout: 'auto',
+        vertex: { module: blendShader }, fragment: { module: blendShader, targets: [{ format, blend: {
+          color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
+          alpha: { srcFactor: 'one', dstFactor: 'zero' } } }] } }));
+      r.blendable = !err;
+      r.resolve = false;
+      if (r.msaa4) {
+        const err2 = await catchGpuError(device, () => {
+          const ms = device.createTexture({ size: [4, 4], format, usage: U.RENDER_ATTACHMENT, sampleCount: 4 });
+          const rs = device.createTexture({ size: [4, 4], format, usage: U.RENDER_ATTACHMENT });
+          const enc = device.createCommandEncoder();
+          enc.beginRenderPass({ colorAttachments: [{ view: ms.createView(), resolveTarget: rs.createView(),
+                                                     loadOp: 'clear', storeOp: 'discard' }] }).end();
+          enc.finish();
+        });
+        r.resolve = !err2;
+      }
+    }
+    if (isFloatType(format) && !/depth|stencil/.test(format)) {
+      const err = await catchGpuError(device, () => {
+        const t = device.createTexture({ size: [S, S], format, usage: U.TEXTURE_BINDING });
+        const bgl = device.createBindGroupLayout({ entries: [
+          { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } }] });
+        device.createBindGroup({ layout: bgl, entries: [{ binding: 0, resource: t.createView() }] });
+      });
+      r.filterable = !err;
+    }
+    matrix[format] = Object.assign({ supported: true }, r);
+  }
+  device.destroy();
+
+  const yn = (v) => v === undefined ? '' : (v ? 'yes' : '-');
+  show('Format support (yes = works, - = not supported)', FORMATS.map(f => {
+    const m = matrix[f];
+    return { format: f, supported: yn(m.supported), sampled: yn(m.sampled), render: yn(m.render), storage: yn(m.storage),
+             'rw storage': yn(m['storage_read-write']), msaa4: yn(m.msaa4), resolve: yn(m.resolve),
+             blend: yn(m.blendable), filter: yn(m.filterable) };
+  }), null, { highlight: r => r.supported === '-' });
+  note('Yellow = format not usable on this GPU/browser.');
+  return { matrix };
+});
+</script>
+</body>
+</html>

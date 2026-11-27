@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N11 · Web API surface</title>
+<link rel="stylesheet" href="../lib/style.css">
+<script src="../lib/helpers.js"></script>
+<script src="../lib/mate60_baseline.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>N11 · Web API surface</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Checks the presence of ~70 JavaScript APIs (Bluetooth, USB, Serial, WebXR, Web Share, Contacts, Battery, Payment, Barcode detection, File System Access, AI APIs, ...) and ~20 CSS features (<code>CSS.supports</code>).</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Which APIs exist depends on the browser, its version and its build flags. ArkWeb's set differs from Chrome's, so it identifies the browser even with a fake User-Agent. (WebGPU's own presence, <code>navigator.gpu</code>, is one bit of this list.)</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (baseline reference run)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const NAV = ['bluetooth', 'usb', 'serial', 'hid', 'xr', 'gpu', 'ml', 'share', 'canShare', 'contacts', 'getBattery', 'connection',
+  'wakeLock', 'vibrate', 'credentials', 'keyboard', 'virtualKeyboard', 'windowControlsOverlay', 'userActivation', 'scheduling',
+  'ink', 'presentation', 'mediaSession', 'geolocation', 'storage', 'storageBuckets', 'locks', 'clipboard', 'login', 'managed',
+  'devicePosture', 'setAppBadge', 'getInstalledRelatedApps', 'protectedAudience', 'joinAdInterestGroup', 'runAdAuction',
+  'deprecatedRunAdAuctionEnforcesKAnonymity', 'mediaDevices', 'permissions', 'serviceWorker', 'getGamepads', 'requestMIDIAccess'];
+const WIN = ['PaymentRequest', 'BarcodeDetector', 'FaceDetector', 'TextDetector', 'EyeDropper', 'IdleDetector', 'NDEFReader',
+  'documentPictureInPicture', 'SharedWorker', 'Sanitizer', 'cookieStore', 'WebTransport', 'WebSocketStream', 'showOpenFilePicker',
+  'showSaveFilePicker', 'showDirectoryPicker', 'launchQueue', 'LanguageModel', 'Translator', 'Summarizer', 'Writer', 'Rewriter',
+  'LanguageDetector', 'ai', 'queryLocalFonts', 'getScreenDetails', 'PressureObserver', 'ViewTransition', 'Highlight', 'trustedTypes',
+  'WebAssembly', 'VideoDecoder', 'AudioEncoder', 'ImageDecoder', 'MediaStreamTrackProcessor', 'CaptureController', 'Fence',
+  'SharedStorage', 'sharedStorage', 'Observable', 'ScrollTimeline', 'CSSMarginRule', 'Accelerometer', 'Gyroscope',
+  'AbsoluteOrientationSensor', 'AmbientLightSensor', 'Magnetometer', 'DeviceMotionEvent', 'DeviceOrientationEvent',
+  'TouchEvent', 'PointerEvent', 'OffscreenCanvas', 'WebGL2RenderingContext', 'GPU', 'XRSystem', 'Notification', 'PushManager',
+  'SyncManager', 'PeriodicSyncManager', 'BackgroundFetchManager', 'ContentIndex', 'MediaSession', 'Profiler', 'Scheduler'];
+const CSS_FEATURES = ['display: grid', 'display: contents', 'container-type: inline-size', 'anchor-name: --a',
+  'field-sizing: content', 'interpolate-size: allow-keywords', 'text-wrap: balance', 'text-wrap: pretty', 'view-transition-name: a',
+  'color: color-mix(in srgb, red, blue)', 'color: oklch(0.5 0.1 100)', 'color: light-dark(red, blue)', 'height: 1dvh',
+  'font-palette: dark', 'reading-flow: normal', 'scroll-timeline-name: --t', 'appearance: base-select', 'corner-shape: squircle',
+  'text-box: trim-both cap alphabetic', 'position-try-fallbacks: flip-block'];
+
+runTest('N11', async function () {
+  const navApis = {}, winApis = {}, css = {};
+  for (const n of NAV) navApis[n] = n in navigator;
+  for (const n of WIN) winApis[n] = n in window;
+  for (const f of CSS_FEATURES) css[f] = CSS.supports(f);
+  const present = (o) => Object.keys(o).filter(k => o[k]);
+  show('navigator.* APIs present (' + present(navApis).length + ' of ' + NAV.length + ')',
+       Object.keys(navApis).map(k => ({ api: 'navigator.' + k, present: navApis[k] ? 'yes' : '-' })));
+  show('window.* APIs present (' + present(winApis).length + ' of ' + WIN.length + ')',
+       Object.keys(winApis).map(k => ({ api: k, present: winApis[k] ? 'yes' : '-' })));
+  show('CSS features (' + present(css).length + ' of ' + CSS_FEATURES.length + ')',
+       Object.keys(css).map(k => ({ feature: k, supported: css[k] ? 'yes' : '-' })));
+  return { navApis, winApis, css, apiSurfaceHash: await sha256(stableStringify([navApis, winApis, css])) };
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N01 · Navigator and User-Agent</title>
+<link rel="stylesheet" href="../lib/style.css">
+<script src="../lib/helpers.js"></script>
+<script src="../lib/mate60_baseline.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>N01 · Navigator and User-Agent</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Reads the classic <code>navigator</code> properties every tracker collects: User-Agent, User-Agent Client Hints, <code>platform</code>, vendor, CPU core count, memory class, touch points, languages, Do-Not-Track, PDF viewer and plugin list.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>The User-Agent alone reveals browser, engine and OS version; Client Hints can add the exact phone model and OS version. On the Mate60 the UA contains "OpenHarmony 7.1", "Android 10", "ArkWeb/7.1.0.99" and "HuaweiBrowser/6.1.3.350", and <code>platform</code> says "Linux x86_64" on an arm64 phone. No WebGPU needed.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (baseline reference run)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+runTest('N01', async function () {
+  const n = navigator;
+  const result = {
+    userAgent: n.userAgent, appVersion: n.appVersion, platform: n.platform, vendor: n.vendor,
+    product: n.product, productSub: n.productSub,
+    language: n.language, languages: Array.from(n.languages || []),
+    hardwareConcurrency: n.hardwareConcurrency, deviceMemory: n.deviceMemory === undefined ? null : n.deviceMemory,
+    maxTouchPoints: n.maxTouchPoints, cookieEnabled: n.cookieEnabled, doNotTrack: n.doNotTrack,
+    globalPrivacyControl: n.globalPrivacyControl === undefined ? null : n.globalPrivacyControl,
+    pdfViewerEnabled: n.pdfViewerEnabled === undefined ? null : n.pdfViewerEnabled,
+    webdriver: n.webdriver,
+    plugins: Array.from(n.plugins || [], p => p.name),
+    mimeTypes: Array.from(n.mimeTypes || [], m => m.type),
+  };
+  // User-Agent Client Hints: low-entropy part is free, high-entropy part needs one async call
+  if (n.userAgentData) {
+    result.uaCHLow = { brands: n.userAgentData.brands.map(b => b.brand + ' ' + b.version),
+                       mobile: n.userAgentData.mobile, platform: n.userAgentData.platform };
+    try {
+      result.uaCHHigh = await n.userAgentData.getHighEntropyValues(['architecture', 'bitness', 'model',
+        'platformVersion', 'fullVersionList', 'formFactors', 'wow64']);
+    } catch (e) { result.uaCHHigh = 'THROWS: ' + e.message; }
+  } else {
+    result.uaCHLow = 'not supported';
+  }
+  show('navigator', result, null, { highlight: r => ['userAgent', 'platform', 'uaCHHigh'].includes(r.name) });
+  return result;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N13 · Network, WebRTC and battery</title>
+<link rel="stylesheet" href="../lib/style.css">
+<script src="../lib/helpers.js"></script>
+<script src="../lib/mate60_baseline.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>N13 · Network, WebRTC and battery</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Reads <code>navigator.connection</code> (network type, estimated speed), the WebRTC codec capabilities (<code>RTCRtpSender.getCapabilities</code>), gathers local WebRTC ICE candidates <b>without any server</b> and checks whether they reveal a local IP address or a hidden mDNS name, and reads battery status.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>The codec list identifies the browser and hardware encoders. If an ICE candidate contains a real local IP address, that is a classic privacy leak (modern browsers hide it behind a random <code>.local</code> name). Network speed and battery change over time, so they are weak but extra signals.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (baseline reference run)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+runTest('N13', async function () {
+  const result = {};
+  const c = navigator.connection;
+  result.connection = c ? { type: c.type || null, effectiveType: c.effectiveType, saveData: c.saveData } : null;
+  const volatile = c ? { rttMs: c.rtt, downlinkMbps: c.downlink } : null;
+  // WebRTC codec lists
+  const codecs = (kind) => window.RTCRtpSender && RTCRtpSender.getCapabilities
+    ? RTCRtpSender.getCapabilities(kind).codecs.map(x => x.mimeType + (x.sdpFmtpLine ? ' ' + x.sdpFmtpLine : '')).sort() : null;
+  const audio = codecs('audio'), video = codecs('video');
+  result.webrtcAudioCodecs = audio ? audio.length : null;
+  result.webrtcVideoCodecs = video ? video.length : null;
+  result.webrtcCodecsHash = await sha256(stableStringify([audio, video]));
+  // Local ICE candidates (no STUN server): do they show a real IP or a random .local name?
+  const candidates = [];
+  if (window.RTCPeerConnection) {
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    pc.createDataChannel('x');
+    pc.onicecandidate = (e) => { if (e.candidate && e.candidate.candidate) candidates.push(e.candidate.candidate); };
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise(res => setTimeout(res, 2000));
+    pc.close();
+  }
+  const kinds = candidates.map(line => {
+    const addr = line.split(' ')[4] || '';
+    const kind = addr.endsWith('.local') ? 'mDNS name (hidden IP)' : /^\d+\.\d+\.\d+\.\d+$/.test(addr) ? 'IPv4 ADDRESS' :
+                 addr.includes(':') ? 'IPv6 ADDRESS' : addr;
+    return { protocol: line.split(' ')[2], type: (line.match(/typ (\w+)/) || [])[1], address: kind };
+  });
+  result.iceCandidates = kinds.map(k => k.protocol + ' ' + k.type + ' ' + k.address).sort();
+  result.localIpLeaked = kinds.some(k => k.address.includes('ADDRESS'));
+  let battery = null;
+  if (navigator.getBattery) { try { const b = await navigator.getBattery(); battery = { level: b.level, charging: b.charging }; } catch (e) {} }
+  show('Network', Object.assign({}, result.connection || {}, volatile || {}));
+  show('WebRTC', { audioCodecs: audio ? audio.join(', ') : null, videoCodecs: video ? video.join(', ') : null,
+                   'local ICE candidates': result.iceCandidates.join(' | ') || '(none)', 'local IP leaked': result.localIpLeaked },
+       null, { highlight: r => r.name === 'local IP leaked' && r.value === true });
+  show('Battery (changes over time)', battery || { battery: 'API not available' });
+  return result;
+});
+</script>
+</body>
+</html>

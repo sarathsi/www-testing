@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N04 · WebGL renderer and parameters</title>
+<link rel="stylesheet" href="../lib/style.css">
+<script src="../lib/helpers.js"></script>
+<script src="../lib/mate60_baseline.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>N04 · WebGL renderer and parameters</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Reads WebGL 1 and WebGL 2 information: the masked and <b>unmasked</b> vendor/renderer strings (<code>WEBGL_debug_renderer_info</code>), ~20 limits, the extension list, shader precision formats and context attributes.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>WebGL has shipped for 10+ years and is already enabled in ArkWeb. <code>UNMASKED_RENDERER_WEBGL</code> gives the <b>exact GPU model</b> ("Maleoon 910") — more than WebGPU's <code>adapter.info</code>, which only says "huawei / maleoon". The limits and extension list add a GPU/driver signature.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (baseline reference run)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+function readWebGL(kind) {
+  const gl = document.createElement('canvas').getContext(kind);   // 'webgl' or 'webgl2'
+  if (!gl) return null;
+  const P = (n) => { try { const v = gl.getParameter(n); return v && v.length !== undefined && typeof v !== 'string' ? Array.from(v) : v; } catch (e) { return 'ERR'; } };
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  const out = {
+    VENDOR: P(gl.VENDOR), RENDERER: P(gl.RENDERER), VERSION: P(gl.VERSION), SHADING_LANGUAGE_VERSION: P(gl.SHADING_LANGUAGE_VERSION),
+    UNMASKED_VENDOR: dbg ? P(dbg.UNMASKED_VENDOR_WEBGL) : null, UNMASKED_RENDERER: dbg ? P(dbg.UNMASKED_RENDERER_WEBGL) : null,
+    extensions: (gl.getSupportedExtensions() || []).sort(), params: {}, precision: {},
+  };
+  for (const n of ['MAX_TEXTURE_SIZE', 'MAX_CUBE_MAP_TEXTURE_SIZE', 'MAX_RENDERBUFFER_SIZE', 'MAX_VIEWPORT_DIMS',
+    'MAX_VERTEX_ATTRIBS', 'MAX_VERTEX_UNIFORM_VECTORS', 'MAX_FRAGMENT_UNIFORM_VECTORS', 'MAX_VARYING_VECTORS',
+    'MAX_TEXTURE_IMAGE_UNITS', 'MAX_VERTEX_TEXTURE_IMAGE_UNITS', 'MAX_COMBINED_TEXTURE_IMAGE_UNITS',
+    'ALIASED_LINE_WIDTH_RANGE', 'ALIASED_POINT_SIZE_RANGE', 'MAX_SAMPLES', 'MAX_3D_TEXTURE_SIZE', 'MAX_ARRAY_TEXTURE_LAYERS',
+    'MAX_DRAW_BUFFERS', 'MAX_UNIFORM_BLOCK_SIZE', 'MAX_COLOR_ATTACHMENTS', 'MAX_VERTEX_UNIFORM_COMPONENTS',
+    'MAX_FRAGMENT_UNIFORM_COMPONENTS', 'MAX_ELEMENT_INDEX', 'MAX_SERVER_WAIT_TIMEOUT'])
+    if (gl[n] !== undefined) out.params[n] = P(gl[n]);
+  const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (aniso) out.params.MAX_TEXTURE_MAX_ANISOTROPY = P(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+  for (const s of ['VERTEX_SHADER', 'FRAGMENT_SHADER']) for (const t of ['HIGH_FLOAT', 'MEDIUM_FLOAT', 'LOW_FLOAT', 'HIGH_INT']) {
+    const f = gl.getShaderPrecisionFormat(gl[s], gl[t]);
+    out.precision[s + '.' + t] = f ? [f.rangeMin, f.rangeMax, f.precision] : null;
+  }
+  out.contextAttributes = gl.getContextAttributes();
+  return out;
+}
+
+runTest('N04', async function () {
+  const webgl1 = readWebGL('webgl'), webgl2 = readWebGL('webgl2');
+  const g = webgl2 || webgl1 || {};
+  const result = {
+    unmaskedVendor: g.UNMASKED_VENDOR, unmaskedRenderer: g.UNMASKED_RENDERER,
+    webgl1Hash: await sha256(stableStringify(webgl1)), webgl2Hash: await sha256(stableStringify(webgl2)),
+    webgl1ExtensionCount: webgl1 ? webgl1.extensions.length : 0, webgl2ExtensionCount: webgl2 ? webgl2.extensions.length : 0,
+    webgl1, webgl2,
+  };
+  show('WebGL identity', { 'VENDOR / RENDERER (masked)': g.VENDOR + ' / ' + g.RENDERER, VERSION: g.VERSION,
+    'UNMASKED_VENDOR (real)': g.UNMASKED_VENDOR, 'UNMASKED_RENDERER (real GPU model)': g.UNMASKED_RENDERER,
+    'WebGL1 / WebGL2 extensions': result.webgl1ExtensionCount + ' / ' + result.webgl2ExtensionCount,
+    'WebGL1 hash': result.webgl1Hash, 'WebGL2 hash': result.webgl2Hash }, null, { highlight: r => r.name.startsWith('UNMASKED') });
+  show('WebGL2 parameters', (webgl2 || webgl1 || { params: {} }).params);
+  return result;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A09 · Canvas configuration options</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>A09 · Canvas configuration options</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Tries <code>context.configure()</code> on a WebGPU canvas with 40 combinations of format, alpha mode, color space (sRGB / Display-P3) and tone mapping (standard / extended HDR). Also reads the display's color-gamut and HDR media queries.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>The accepted combinations and the media queries reveal the display type (P3 / HDR screen) and browser version.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+runTest('A09', async function () {
+  const { device } = await getDevice();
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 16;
+  output().appendChild(canvas);
+  const ctx = canvas.getContext('webgpu');
+
+  const configs = {};
+  const rows = [];
+  for (const format of ['bgra8unorm', 'rgba8unorm', 'rgba16float', 'rgba8unorm-srgb', 'rgb10a2unorm']) {
+    for (const alphaMode of ['opaque', 'premultiplied']) {
+      for (const colorSpace of ['srgb', 'display-p3']) {
+        for (const mode of ['standard', 'extended']) {
+          const key = format + '|' + alphaMode + '|' + colorSpace + '|' + mode;
+          try {
+            device.pushErrorScope('validation');
+            ctx.configure({ device, format, alphaMode, colorSpace, toneMapping: { mode } });
+            const tex = ctx.getCurrentTexture();
+            const err = await device.popErrorScope();
+            const cfg = typeof ctx.getConfiguration === 'function' ? ctx.getConfiguration() : null;
+            configs[key] = { ok: !err, err: err && err.message.slice(0, 120), texFormat: tex.format, texUsage: tex.usage,
+              cfg: cfg && { format: cfg.format, alphaMode: cfg.alphaMode, colorSpace: cfg.colorSpace,
+                            toneMapping: cfg.toneMapping && cfg.toneMapping.mode, usage: cfg.usage } };
+            ctx.unconfigure();
+          } catch (e) {
+            configs[key] = { ok: false, thrown: e.name + ': ' + e.message.slice(0, 160) };
+          }
+          rows.push({ format, alphaMode, colorSpace, toneMapping: mode, accepted: configs[key].ok ? 'yes' : 'NO' });
+        }
+      }
+    }
+  }
+  show('context.configure() combinations', rows, null, { highlight: r => r.accepted === 'NO' });
+  const media = {
+    p3: matchMedia('(color-gamut: p3)').matches, rec2020: matchMedia('(color-gamut: rec2020)').matches,
+    hdr: matchMedia('(dynamic-range: high)').matches, videoHdr: matchMedia('(video-dynamic-range: high)').matches,
+  };
+  show('Display media queries', media);
+  return { configs, hasGetConfiguration: typeof ctx.getConfiguration === 'function', media };
+});
+</script>
+</body>
+</html>

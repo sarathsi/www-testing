@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A04 · adapter.limits and Dawn tiers</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>A04 · adapter.limits and Dawn tiers</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Reads every value of <code>adapter.limits</code> (maximum texture size, buffer size, workgroup size, ...) and checks each one against Chromium's (Dawn's) tier table. Instead of the real hardware number, Chromium reports the nearest lower standard value, so many GPUs report the same numbers.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>If a value matches a tier, it is <b>protected</b> (rounded). A value marked <b>off-tier</b> would mean the real hardware limit leaks. On the Mate60 every limit matched a tier, so this protection works.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+// Dawn tier table (third_party/dawn/src/dawn/native/Limits.cpp). Each list = allowed values.
+const MiB = 1048576, GiB = 1073741824;
+const TIERS = {
+  maxComputeWorkgroupStorageSize: [16384, 32768, 49152, 65536],
+  maxComputeInvocationsPerWorkgroup: [128, 256, 1024], maxComputeWorkgroupSizeX: [128, 256, 1024],
+  maxComputeWorkgroupSizeY: [128, 256, 1024], maxComputeWorkgroupSizeZ: [64],
+  maxComputeWorkgroupsPerDimension: [65535],
+  maxStorageBufferBindingSize: [128 * MiB, 256 * MiB, 512 * MiB, GiB, 2 * GiB - 4, 4 * GiB - 4],
+  maxBufferSize: [256 * MiB, GiB, 2 * GiB, 4 * GiB - 4],
+  maxDynamicUniformBuffersPerPipelineLayout: [8, 10], maxDynamicStorageBuffersPerPipelineLayout: [4, 8],
+  maxSampledTexturesPerShaderStage: [16, 48], maxSamplersPerShaderStage: [16],
+  maxStorageTexturesPerShaderStage: [4, 8], maxStorageTexturesInFragmentStage: [4, 8],
+  maxStorageTexturesInVertexStage: [0, 4, 8], maxUniformBuffersPerShaderStage: [12],
+  maxStorageBuffersPerShaderStage: [8, 10, 16], maxStorageBuffersInFragmentStage: [4, 8, 10, 16],
+  maxStorageBuffersInVertexStage: [0, 8, 10, 16], maxColorAttachmentBytesPerSample: [32, 64, 128],
+  maxInterStageShaderVariables: [15, 16, 28], maxTextureDimension1D: [4096, 8192, 16384],
+  maxTextureDimension2D: [4096, 8192, 16384], maxTextureDimension3D: [2048], maxTextureArrayLayers: [256, 2048],
+  maxBindGroups: [4], maxBindGroupsPlusVertexBuffers: [24], maxBindingsPerBindGroup: [1000],
+  maxUniformBufferBindingSize: [16384, 65536], minUniformBufferOffsetAlignment: [256],
+  minStorageBufferOffsetAlignment: [256], maxVertexBuffers: [8], maxVertexAttributes: [16, 30],
+  maxVertexBufferArrayStride: [2048], maxColorAttachments: [4, 8],
+};
+
+runTest('A04', async function () {
+  const adapter = await navigator.gpu.requestAdapter();
+  const limits = {};
+  for (const name in adapter.limits) limits[name] = adapter.limits[name];   // copy every limit
+
+  const rows = Object.keys(limits).sort().map(name => {
+    const value = limits[name];
+    let tier;
+    if (!TIERS[name]) tier = '(not in tier table)';
+    else tier = TIERS[name].includes(value) ? 'tier value (protected)' : 'OFF-TIER (real value leaks?)';
+    return { limit: name, value: value, tier: tier };
+  });
+  show('adapter.limits', rows, ['limit', 'value', 'tier'], { highlight: r => r.tier.startsWith('OFF') });
+  return { limits };
+});
+</script>
+</body>
+</html>

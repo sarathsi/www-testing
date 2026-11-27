@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B05 · GPU math precision (f32)</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>B05 · GPU math precision (f32)</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Runs 28 math functions (<code>sin</code>, <code>cos</code>, <code>atan2</code>, <code>exp</code>, <code>pow</code>, <code>sqrt</code>, ...) in a compute shader on 128 fixed inputs each, and compares every GPU result with the exact value computed in JavaScript (double precision). The error is shown in <b>ULP</b>: 1 ULP = the smallest possible step of a 32-bit float.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>WGSL allows approximate math, and each GPU/driver uses different approximations. The exact result bits, and the error pattern, differ between GPU families, so they form a strong <b>signature</b> that is identical every time on the same device. On the Mate60, <code>atan</code> is off by up to about 2700 ULP and large-argument <code>cos</code> by about 4 million ULP.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const N = 128;   // inputs per function
+// name, WGSL expression, exact JS reference, x range, y range
+const FUNCS = [
+  ['sin', 'sin(x)', Math.sin, [-10, 10]], ['cos', 'cos(x)', Math.cos, [-10, 10]],
+  ['tan', 'tan(x)', Math.tan, [-1.5, 1.5]], ['asin', 'asin(x)', Math.asin, [-1, 1]],
+  ['acos', 'acos(x)', Math.acos, [-1, 1]], ['atan', 'atan(x)', Math.atan, [-10, 10]],
+  ['atan2', 'atan2(y, x)', (x, y) => Math.atan2(y, x), [-10, 10], [-10, 10]],
+  ['sinh', 'sinh(x)', Math.sinh, [-5, 5]], ['cosh', 'cosh(x)', Math.cosh, [-5, 5]],
+  ['tanh', 'tanh(x)', Math.tanh, [-5, 5]], ['asinh', 'asinh(x)', Math.asinh, [-10, 10]],
+  ['acosh', 'acosh(x)', Math.acosh, [1, 10]], ['atanh', 'atanh(x)', Math.atanh, [-0.99, 0.99]],
+  ['exp', 'exp(x)', Math.exp, [-20, 20]], ['exp2', 'exp2(x)', (x) => 2 ** x, [-20, 20]],
+  ['log', 'log(x)', Math.log, [1e-3, 100]], ['log2', 'log2(x)', Math.log2, [1e-3, 100]],
+  ['pow', 'pow(x, y)', (x, y) => x ** y, [1e-2, 10], [-3, 3]],
+  ['sqrt', 'sqrt(x)', Math.sqrt, [0, 100]], ['inverseSqrt', 'inverseSqrt(x)', (x) => 1 / Math.sqrt(x), [1e-3, 100]],
+  ['div', 'x / y', (x, y) => x / y, [-100, 100], [0.1, 7]],
+  ['length2', 'length(vec2f(x, y))', (x, y) => Math.hypot(x, y), [-10, 10], [-10, 10]],
+  ['normalize3', 'normalize(vec3f(x, y, 1.0)).x', (x, y) => x / Math.hypot(x, y, 1), [-10, 10], [-10, 10]],
+  ['smoothstep', 'smoothstep(0.0, 1.0, x)', (x) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); }, [-0.5, 1.5]],
+  ['sinLarge', 'sin(x)', Math.sin, [-1e4, 1e4]], ['cosLarge', 'cos(x)', Math.cos, [-1e5, 1e5]],
+  ['expMul', 'exp(x) * y', (x, y) => Math.exp(x) * y, [-5, 5], [-3, 3]],
+  ['degrees', 'degrees(x)', (x) => x * 180 / Math.PI, [-10, 10]],
+];
+
+// Distance between two floats in "units in the last place" (via their bit patterns).
+function ulpDistance(aBits, bBits) {
+  const order = (u) => (u & 0x80000000) ? (0x80000000 - (u & 0x7fffffff)) : (u + 0x80000000);
+  return Math.abs(order(aBits >>> 0) - order(bBits >>> 0));
+}
+const f32Bits = (x) => new Uint32Array(new Float32Array([x]).buffer)[0];
+const bitsToF32 = (u) => new Float32Array(new Uint32Array([u]).buffer)[0];
+
+runTest('B05', async function () {
+  const { device } = await getDevice();
+  // 1. Inputs: fixed pseudo-random numbers in each function's range
+  const random = rng(42);
+  const X = new Float32Array(FUNCS.length * N), Y = new Float32Array(FUNCS.length * N);
+  FUNCS.forEach(([, , , xr, yr], f) => {
+    for (let i = 0; i < N; i++) {
+      X[f * N + i] = xr[0] + (xr[1] - xr[0]) * random();
+      Y[f * N + i] = yr ? yr[0] + (yr[1] - yr[0]) * random() : 0;
+    }
+  });
+  // 2. One compute shader with a switch: row g.y = function number, column g.x = input number
+  const cases = FUNCS.map(([, expr], f) => `case ${f}u: { r = ${expr}; }`).join('\n    ');
+  const code = `
+@group(0) @binding(0) var<storage, read> X: array<f32>;
+@group(0) @binding(1) var<storage, read> Y: array<f32>;
+@group(0) @binding(2) var<storage, read_write> O: array<u32>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
+  let idx = g.y * ${N}u + g.x;
+  let x = X[idx]; let y = Y[idx];
+  var r: f32 = 0.0;
+  switch g.y {
+    ${cases}
+    default: {}
+  }
+  O[idx] = bitcast<u32>(r);   // store the raw bits so nothing is lost
+}`;
+  const out = storageBuffer(device, X.byteLength);
+  await runCompute(device, code, [storageBuffer(device, X), storageBuffer(device, Y), out], [N / 64, FUNCS.length]);
+  const O = new Uint32Array(await readBuffer(device, out, X.byteLength));
+
+  // 3. Compare with JavaScript
+  const result = { functions: {}, maxUlp: {} };
+  const rows = [];
+  for (let f = 0; f < FUNCS.length; f++) {
+    const [name, expr, exact] = FUNCS[f];
+    const bits = O.slice(f * N, f * N + N);
+    result.functions[name] = await sha256(bits);
+    let maxU = 0, sumU = 0;
+    for (let i = 0; i < N; i++) {
+      const u = ulpDistance(bits[i], f32Bits(exact(X[f * N + i], Y[f * N + i])));
+      maxU = Math.max(maxU, u); sumU += u;
+    }
+    result.maxUlp[name] = maxU;
+    rows.push({ function: expr, 'input x': X[f * N], 'GPU result': bitsToF32(bits[0]),
+                'exact (JS)': exact(X[f * N], Y[f * N]), 'max ULP error': maxU,
+                'mean ULP': +(sumU / N).toFixed(2), hash: result.functions[name] });
+  }
+  result.allHash = await sha256(O);
+  show('GPU vs exact (first input shown; errors over all ' + N + ' inputs)', rows, null, { highlight: r => r['max ULP error'] > 100 });
+  note('Yellow = error above 100 ULP. All hashes together: ' + result.allHash);
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

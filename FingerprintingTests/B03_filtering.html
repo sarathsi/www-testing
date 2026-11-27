@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B03 · Texture filtering precision</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>B03 · Texture filtering precision</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>(1) Samples between two texels (black and white) at 256 positions and reads the filtered values. Ideal values are 0, 1/256, 2/256 …; the number of distinct steps shows how many bits of precision the texture unit uses. (2) Draws a plane receding into the distance with a mipmapped checkerboard (each mip level has its own color) using nearest, trilinear and 16x anisotropic filtering.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Filter precision, which mip level is chosen at which distance, and the anisotropic filtering algorithm are hardware specific, so the hashes are a <b>GPU signature</b>. In the plane images the color bands show where each mip level is used.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const SUB = `
+@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var s: sampler;
+@group(0) @binding(2) var<storage, read_write> o: array<f32>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
+  if (g.x >= 256u) { return; }
+  let u = (0.5 + f32(g.x) / 256.0) / 2.0;   // between the centre of texel 0 and texel 1
+  o[g.x] = textureSampleLevel(t, s, vec2f(u, 0.5), 0.0).r;
+}`;
+
+const PLANE = `
+struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
+  var P = array<vec4f, 6>(vec4f(-1.0,-1.0,0.0,1.0), vec4f(1.0,-1.0,0.0,1.0), vec4f(-0.015,0.05,0.0,0.05),
+                          vec4f(-0.015,0.05,0.0,0.05), vec4f(1.0,-1.0,0.0,1.0), vec4f(0.015,0.05,0.0,0.05));
+  var T = array<vec2f, 6>(vec2f(0.0,0.0), vec2f(1.0,0.0), vec2f(0.0,1.0), vec2f(0.0,1.0), vec2f(1.0,0.0), vec2f(1.0,1.0));
+  var o: VO; o.p = P[i]; o.uv = T[i] * vec2f(4.0, 32.0); return o;
+}
+@group(0) @binding(0) var tex: texture_2d<f32>;
+@group(0) @binding(1) var smp: sampler;
+@fragment fn fs(v: VO) -> @location(0) vec4f { return textureSample(tex, smp, v.uv); }`;
+
+runTest('B03', async function () {
+  const { device } = await getDevice();
+  const result = {};
+
+  // --- 1. Bilinear weights between a black and a white texel ---
+  const tiny = device.createTexture({ size: [2, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  device.queue.writeTexture({ texture: tiny }, new Uint8Array([0, 0, 0, 255, 255, 255, 255, 255]), { bytesPerRow: 8 }, [2, 1]);
+  const linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const out = storageBuffer(device, 256 * 4);
+  const p = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: SUB }), entryPoint: 'main' } });
+  let enc = device.createCommandEncoder();
+  const cp = enc.beginComputePass();
+  cp.setPipeline(p);
+  cp.setBindGroup(0, device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [
+    { binding: 0, resource: tiny.createView() }, { binding: 1, resource: linear }, { binding: 2, resource: { buffer: out } }] }));
+  cp.dispatchWorkgroups(4); cp.end();
+  device.queue.submit([enc.finish()]);
+  const weights = new Float32Array(await readBuffer(device, out, 1024));
+  const distinct = new Set(Array.from(weights, v => v.toFixed(7))).size;
+  result.subTexelWeights = await sha256(weights);
+  result.subTexelDistinctSteps = distinct;
+  result.subTexelPrecisionBits = Math.round(Math.log2(distinct));
+  show('Bilinear filter precision', { distinctSteps: distinct, precisionBits: result.subTexelPrecisionBits,
+    first8Values: Array.from(weights.subarray(0, 8), v => +v.toFixed(6)).join(', '), hash: result.subTexelWeights });
+
+  // --- 2. Mipmapped checkerboard, each level tinted ---
+  const N = 64, LEVELS = 7;
+  const tex = device.createTexture({ size: [N, N], format: 'rgba8unorm', mipLevelCount: LEVELS,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+  const tints = [[255,255,255],[255,64,64],[64,255,64],[64,64,255],[255,255,64],[255,64,255],[64,255,255]];
+  for (let level = 0; level < LEVELS; level++) {
+    const s = N >> level, d = new Uint8Array(s * s * 4);
+    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+      const on = ((x >> Math.max(0, 2 - level)) + (y >> Math.max(0, 2 - level))) & 1;
+      const k = (y * s + x) * 4, t = tints[level];
+      d[k] = on ? t[0] : 0; d[k + 1] = on ? t[1] : 0; d[k + 2] = on ? t[2] : 0; d[k + 3] = 255;
+    }
+    device.queue.writeTexture({ texture: tex, mipLevel: level }, d, { bytesPerRow: s * 4 }, [s, s]);
+  }
+  const planeModule = device.createShaderModule({ code: PLANE });
+  const W = 64, H = 64;
+  for (const [name, samplerDesc] of [
+    ['nearest', { magFilter: 'nearest', minFilter: 'nearest', mipmapFilter: 'nearest' }],
+    ['trilinear', { magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' }],
+    ['aniso16', { magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 16 }],
+  ]) {
+    const smp = device.createSampler(Object.assign({ addressModeU: 'repeat', addressModeV: 'repeat' }, samplerDesc));
+    const target = device.createTexture({ size: [W, H], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const pipe = device.createRenderPipeline({ layout: 'auto', vertex: { module: planeModule, entryPoint: 'vs' },
+      fragment: { module: planeModule, entryPoint: 'fs', targets: [{ format: 'rgba8unorm' }] } });
+    enc = device.createCommandEncoder();
+    const rp = enc.beginRenderPass({ colorAttachments: [{ view: target.createView(), loadOp: 'clear', clearValue: [0, 0, 0, 1], storeOp: 'store' }] });
+    rp.setPipeline(pipe);
+    rp.setBindGroup(0, device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: tex.createView() }, { binding: 1, resource: smp }] }));
+    rp.draw(6); rp.end();
+    device.queue.submit([enc.finish()]);
+    const px = await readTexture(device, target, W, H, 4);
+    result['plane_' + name] = await sha256(px);
+    showImage('plane, ' + name + ' filtering   hash = ' + result['plane_' + name], px, W, H, 4);
+  }
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

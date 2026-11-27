@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A06 · Device with all features and max limits</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>A06 · Device with all features and max limits</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Creates a <code>GPUDevice</code> that asks for every feature and every limit at its maximum, and reads back <code>device.features</code>, <code>device.limits</code> and <code>device.adapterInfo</code>. Also creates a default device for comparison.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Mostly the same information as A03/A04, from a different object. It confirms the device does not expose more than the adapter does.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+runTest('A06', async function () {
+  const adapter = await navigator.gpu.requestAdapter();
+  const requiredFeatures = Array.from(adapter.features);          // ask for every feature
+  const requiredLimits = {};
+  for (const k in adapter.limits) requiredLimits[k] = adapter.limits[k];   // and every limit at max
+  const device = await adapter.requestDevice({ requiredFeatures, requiredLimits });
+
+  const limits = {};
+  for (const k in device.limits) limits[k] = device.limits[k];
+  const adapterInfo = {};
+  if ('adapterInfo' in device) {
+    for (const k of Object.getOwnPropertyNames(GPUAdapterInfo.prototype))
+      if (Object.getOwnPropertyDescriptor(GPUAdapterInfo.prototype, k).get) adapterInfo[k] = device.adapterInfo[k];
+  }
+  const result = {
+    features: Array.from(device.features).sort(),
+    limits,
+    adapterInfo: 'adapterInfo' in device ? adapterInfo : '__absent__',
+    deviceGetters: Object.getOwnPropertyNames(GPUDevice.prototype).sort(),
+  };
+  // A default device (no features requested) for comparison
+  const plain = await (await navigator.gpu.requestAdapter()).requestDevice();
+  result.defaultDeviceFeatures = Array.from(plain.features).sort();
+  result.defaultDeviceLimits = {};
+  for (const k in plain.limits) result.defaultDeviceLimits[k] = plain.limits[k];
+
+  show('device.features (max device)', result.features.map(f => ({ feature: f })));
+  show('device.adapterInfo', adapterInfo);
+  show('Limits: max device vs default device', Object.keys(limits).sort().map(k => ({
+    limit: k, max: limits[k], default: result.defaultDeviceLimits[k] })), ['limit', 'max', 'default'],
+    { highlight: r => r.max !== r.default });
+  device.destroy();
+  plain.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

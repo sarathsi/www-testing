@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebGPU Fingerprint Tests</title>
+<link rel="stylesheet" href="lib/style.css">
+</head>
+<body>
+<h1>WebGPU fingerprinting: manual test pages</h1>
+<section>
+<p><b>What is fingerprinting?</b> A website can recognise a device without cookies by asking the browser many harmless-looking questions
+("which GPU?", "draw this and give me the pixels", "how long did that take?") and combining the answers. If the answers are rare and never change,
+they work like an ID card you cannot delete.</p>
+<p>Each page below asks one group of those questions and shows the answers. Press <b>Run test</b> on a page; the page also shows what the
+automated run got on the Mate60 Pro (ArkWeb, 2026-11-19) and marks whether this browser gives the <b>same</b> answer.
+Full explanation: <code>results/fingerprint-Result-REPORT.md</code>.</p>
+</section>
+
+<section>
+<p><b>Compare with fingerprinting that does NOT need WebGPU:</b> <a href="baseline/index.html">baseline test pages (N01-N15)</a>.</p>
+</section>
+
+<h2>Browser check</h2>
+<div id="check"></div>
+
+<h2>A · Direct API reads</h2>
+<p class="note">Values a page simply reads from WebGPU: GPU vendor, features, limits.</p>
+<div class="scroll"><table>
+<tr><th>Test</th><th>What it checks</th><th>Leak level on Mate60</th></tr>
+<tr><td><a href="A01_navigator_gpu.html"><b>A01</b> navigator.gpu basics</a></td><td>Is WebGPU there? Preferred canvas format, WGSL features, list of GPU* classes</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="A02_adapter_info.html"><b>A02</b> adapter.info (GPU identity)</a></td><td>Vendor / architecture / device / description - which fields are hidden?</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="A03_adapter_features.html"><b>A03</b> adapter.features</a></td><td>List of optional GPU features (not rounded = high entropy)</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="A04_adapter_limits.html"><b>A04</b> adapter.limits and Dawn tiers</a></td><td>Hardware limits, and whether they are rounded to standard tiers</td><td><span class="tag ok">Protected</span></td></tr>
+<tr><td><a href="A05_adapter_variants.html"><b>A05</b> requestAdapter() options</a></td><td>Low-power / high-performance / fallback / compatibility adapters</td><td><span class="tag low">Low</span></td></tr>
+<tr><td><a href="A06_device_max.html"><b>A06</b> Device with all features and max limits</a></td><td>What a GPUDevice reports when a page asks for everything</td><td><span class="tag low">Low</span></td></tr>
+<tr><td><a href="A07_subgroups.html"><b>A07</b> Subgroup sizes</a></td><td>subgroupMinSize / subgroupMaxSize and subgroup features</td><td><span class="tag low">Low</span></td></tr>
+<tr><td><a href="A08_format_caps.html"><b>A08</b> Texture format capability matrix</a></td><td>Which of 82 texture formats work for sampling / rendering / storage / MSAA / blending</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="A09_canvas_config.html"><b>A09</b> Canvas configuration options</a></td><td>Which canvas formats / alpha modes / color spaces / HDR modes are accepted</td><td><span class="tag low">Low</span></td></tr>
+</table></div>
+<h2>B · Draw / compute and read back</h2>
+<p class="note">The page makes the GPU draw or calculate, reads the result bytes and hashes them. The hash is a GPU/driver signature.</p>
+<div class="scroll"><table>
+<tr><th>Test</th><th>What it checks</th><th>Leak level on Mate60</th></tr>
+<tr><td><a href="B01_raster.html"><b>B01</b> Rasterization (triangles, lines, points)</a></td><td>Draw random thin shapes, hash the pixels</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="B02_msaa.html"><b>B02</b> MSAA sample positions and coverage</a></td><td>4x multisampling: where the samples are, edge and alpha-to-coverage patterns</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="B03_filtering.html"><b>B03</b> Texture filtering precision</a></td><td>Bilinear weight precision, mipmap LOD and anisotropic filtering</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="B04_derivatives.html"><b>B04</b> Fragment derivatives</a></td><td>dpdx / dpdy / fwidth (fine &amp; coarse) of a non-linear function</td><td><span class="tag low">Low</span></td></tr>
+<tr><td><a href="B05_math_f32.html"><b>B05</b> GPU math precision (f32)</a></td><td>sin, cos, exp, pow ... on the GPU vs exact values: error in ULP</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="B06_math_f16.html"><b>B06</b> GPU math precision (f16)</a></td><td>Same as B05 for half-precision floats (needs shader-f16)</td><td><span class="tag low">Low</span></td></tr>
+<tr><td><a href="B07_float_edge.html"><b>B07</b> Special float values and integer edge cases</a></td><td>Denormals, NaN, Inf, rounding, conversions, packing</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="B08_canvas_readback.html"><b>B08</b> WebGPU canvas readback</a></td><td>Render to a visible canvas, then toDataURL / drawImage / createImageBitmap</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="B09_external_image.html"><b>B09</b> copyExternalImageToTexture (text and image upload)</a></td><td>2D canvas with text/emoji uploaded into GPU textures</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="B10_compressed.html"><b>B10</b> Compressed texture decoding</a></td><td>Decode fixed random ETC2 / EAC / ASTC / BC blocks and hash the texels</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="B11_blend_precision.html"><b>B11</b> Color conversion and blending precision</a></td><td>Float-to-8bit rounding, sRGB encoding, 64 layers of alpha blending</td><td><span class="tag low">Low</span></td></tr>
+<tr><td><a href="B12_subgroups.html"><b>B12</b> Subgroup operations</a></td><td>Subgroup size, lane mapping, ballot and reduction order (needs subgroups)</td><td><span class="tag low">Low</span></td></tr>
+</table></div>
+<h2>C · Timing</h2>
+<p class="note">How long GPU work takes. Reveals hardware size, per-core speed patterns and a shader cache.</p>
+<div class="scroll"><table>
+<tr><th>Test</th><th>What it checks</th><th>Leak level on Mate60</th></tr>
+<tr><td><a href="C01_timestamp_query.html"><b>C01</b> GPU timestamp resolution</a></td><td>timestamp-query: are GPU timers rounded (quantized)?</td><td><span class="tag ok">Protected</span></td></tr>
+<tr><td><a href="C02_timer_resolution.html"><b>C02</b> performance.now() and onSubmittedWorkDone timing</a></td><td>JavaScript timer resolution and GPU round-trip latency</td><td><span class="tag ok">Protected</span></td></tr>
+<tr><td><a href="C03_wg_scheduling.html"><b>C03</b> Workgroup scheduling and GPU size</a></td><td>How many workgroups run at the same time, and in what order</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="C04_drawnapart_lite.html"><b>C04</b> GPU core timing signature (DrawnApart-style)</a></td><td>Per-workgroup timing pattern measured with an atomic-counter clock</td><td><span class="tag high">High leak</span></td></tr>
+<tr><td><a href="C05_pipeline_timing.html"><b>C05</b> Shader compile timing (cache)</a></td><td>A shader compiled before compiles much faster</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="C06_throughput.html"><b>C06</b> GPU performance class</a></td><td>Buffer copy bandwidth and FMA compute throughput</td><td><span class="tag low">Low</span></td></tr>
+<tr><td><a href="C07_cache_partition.html"><b>C07</b> Shader cache: returning-visitor test (interactive)</a></td><td>Compile a &quot;salted&quot; shader, then reload / restart / change site and compare</td><td><span class="tag med">Medium</span></td></tr>
+</table></div>
+<h2>D · Side information</h2>
+<p class="note">Error messages, WebGL, User-Agent and objects the browser adds to pages.</p>
+<div class="scroll"><table>
+<tr><th>Test</th><th>What it checks</th><th>Leak level on Mate60</th></tr>
+<tr><td><a href="D01_validation_errors.html"><b>D01</b> Validation error messages</a></td><td>Wording of 18 WebGPU error messages: do they leak driver details?</td><td><span class="tag low">Low</span></td></tr>
+<tr><td><a href="D02_compilation_info.html"><b>D02</b> Shader compiler messages</a></td><td>Wording of WGSL compiler errors (Tint version)</td><td><span class="tag low">Low</span></td></tr>
+<tr><td><a href="D03_device_lost.html"><b>D03</b> Device lost and requestDevice errors</a></td><td>Messages when a device is destroyed or requestDevice fails</td><td><span class="tag low">Low</span></td></tr>
+<tr><td><a href="D04_cross_api.html"><b>D04</b> WebGL, User-Agent and device info</a></td><td>WebGL UNMASKED_RENDERER (exact GPU), UA, platform, screen, CPU, memory</td><td><span class="tag high">High leak</span></td></tr>
+<tr><td><a href="D05_injected_globals.html"><b>D05</b> Objects the browser adds to every page</a></td><td>Huawei Browser / ArkWeb globals visible to web pages (_hwbrNative, ...)</td><td><span class="tag high">High leak</span></td></tr>
+</table></div>
+
+<section>
+<h2>Leak levels</h2>
+<p><span class="tag high">High leak</span> identifies the exact device/browser or a permanent ID &nbsp;
+<span class="tag med">Medium</span> a strong GPU/driver signature &nbsp;
+<span class="tag low">Low</span> little extra information &nbsp;
+<span class="tag ok">Protected</span> Chromium's protection works here</p>
+</section>
+
+<script>
+// Quick check that WebGPU can run on this page at all.
+(async function () {
+  const rows = [
+    ['Page URL', location.href],
+    ['Secure context (required by WebGPU)', String(isSecureContext)],
+    ['navigator.gpu exists', String(!!navigator.gpu)],
+  ];
+  let adapterText = '-';
+  if (navigator.gpu) {
+    try {
+      const a = await navigator.gpu.requestAdapter();
+      adapterText = a ? (a.info.vendor + ' / ' + a.info.architecture) : 'null (no GPU adapter)';
+    } catch (e) { adapterText = 'error: ' + e.message; }
+  }
+  rows.push(['GPU adapter (vendor / architecture)', adapterText]);
+  rows.push(['User-Agent', navigator.userAgent]);
+  const t = document.createElement('table');
+  for (const [k, v] of rows) {
+    const tr = t.insertRow();
+    tr.insertCell().textContent = k;
+    tr.insertCell().textContent = v;
+  }
+  document.getElementById('check').appendChild(t);
+})();
+</script>
+</body>
+</html>

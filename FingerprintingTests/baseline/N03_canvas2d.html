@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N03 · Canvas 2D fingerprint</title>
+<link rel="stylesheet" href="../lib/style.css">
+<script src="../lib/helpers.js"></script>
+<script src="../lib/mate60_baseline.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>N03 · Canvas 2D fingerprint</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Draws text (with emoji and different fonts) and overlapping colored shapes into 2D canvases, then hashes the pixels via <code>toDataURL()</code> and <code>getImageData()</code>. This is exactly what FingerprintJS and similar libraries do. It also draws the same image twice to check if the browser adds random noise (an anti-fingerprinting defence).</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Font rasterization, anti-aliasing, emoji font and the 2D rendering backend (Skia + GPU) differ between devices and OS versions, so the hash is stable per device type. If the two drawings give different hashes, the browser randomizes canvas output (a protection); on ArkWeb they are identical.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (baseline reference run)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+function drawText(c) {
+  c.width = 240; c.height = 60;
+  const g = c.getContext('2d');
+  g.textBaseline = 'alphabetic';
+  g.fillStyle = '#f60'; g.fillRect(100, 1, 62, 20);
+  g.fillStyle = '#069'; g.font = '11pt "Times New Roman"';
+  g.fillText('Cwm fjordbank gly ' + String.fromCharCode(55357, 56835), 2, 15);
+  g.fillStyle = 'rgba(102, 204, 0, 0.2)'; g.font = '18pt Arial';
+  g.fillText('Cwm fjordbank gly 😃 中文 Åé', 4, 45);
+  return g;
+}
+function drawGeometry(c) {
+  c.width = 122; c.height = 110;
+  const g = c.getContext('2d');
+  g.globalCompositeOperation = 'multiply';
+  for (const [color, x, y] of [['#f2f', 40, 40], ['#2ff', 80, 40], ['#ff2', 60, 80]]) {
+    g.fillStyle = color; g.beginPath(); g.arc(x, y, 40, 0, Math.PI * 2, true); g.closePath(); g.fill();
+  }
+  g.fillStyle = '#f9c';
+  g.arc(60, 60, 60, 0, Math.PI * 2, true); g.arc(60, 60, 20, 0, Math.PI * 2, true);
+  g.fill('evenodd');
+  return g;
+}
+
+runTest('N03', async function () {
+  const textCanvas = document.createElement('canvas');
+  const geoCanvas = document.createElement('canvas');
+  const gt = drawText(textCanvas), gg = drawGeometry(geoCanvas);
+  note('The two images that get hashed:');
+  output().appendChild(textCanvas); output().appendChild(geoCanvas);
+
+  // Same drawing again in new canvases: equal hashes = no random noise
+  const t2 = document.createElement('canvas'); drawText(t2);
+  const g2 = document.createElement('canvas'); drawGeometry(g2);
+
+  const winding = (() => { const c = document.createElement('canvas').getContext('2d');
+    c.rect(0, 0, 10, 10); c.rect(2, 2, 6, 6); return !c.isPointInPath(5, 5, 'evenodd'); })();
+  const result = {
+    textDataURL: await sha256(textCanvas.toDataURL()),
+    textPixels: await sha256(gt.getImageData(0, 0, 240, 60).data),
+    geometryDataURL: await sha256(geoCanvas.toDataURL()),
+    geometryPixels: await sha256(gg.getImageData(0, 0, 122, 110).data),
+    evenOddWinding: winding,
+    noiseDetected: textCanvas.toDataURL() !== t2.toDataURL() || geoCanvas.toDataURL() !== g2.toDataURL(),
+    textMetrics: (() => { const m = gt.measureText('Cwm fjordbank gly 😃');
+      return [m.width, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent].map(v => +v.toFixed(4)); })(),
+  };
+  show('Canvas 2D hashes', result, null, { highlight: r => r.name === 'noiseDetected' && r.value });
+  return result;
+});
+</script>
+</body>
+</html>

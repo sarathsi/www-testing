@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C01 · GPU timestamp resolution</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>C01 · GPU timestamp resolution</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Uses the <code>timestamp-query</code> feature to record GPU timestamps at the start and end of 48 compute passes, then looks at the raw numbers. If Chromium's protection is active, every timestamp is a multiple of 65 536 ns (the lowest 16 bits are always 0), so durations come in steps of about 65 µs.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Precise GPU timers enable timing attacks and microarchitecture fingerprinting (see C04). <b>PASS</b> here means the timers are rounded. The histogram shows the durations that were actually measured: only multiples of 65 536 ns.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const WORK = `
+@group(0) @binding(0) var<storage, read_write> o: array<f32>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
+  var x = f32(g.x);
+  for (var k = 0u; k < 512u; k++) { x = fma(x, 1.00001, 0.5); }
+  o[g.x % 4096u] = x;
+}`;
+
+runTest('C01', async function () {
+  const { adapter, device, features } = await getDevice(['timestamp-query']);
+  const result = { adapterHasTimestampQuery: adapter.features.has('timestamp-query'),
+                   insidePasses: adapter.features.has('chromium-experimental-timestamp-query-inside-passes') };
+  if (!features.includes('timestamp-query')) {
+    note('timestamp-query is not available.');
+    device.destroy();
+    return Object.assign(result, { supported: false });
+  }
+  const K = 48;   // number of compute passes
+  const querySet = device.createQuerySet({ type: 'timestamp', count: 2 * K });
+  const resolveBuf = device.createBuffer({ size: 16 * K, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
+  const workBuf = device.createBuffer({ size: 4096 * 4, usage: GPUBufferUsage.STORAGE });
+  const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: WORK }), entryPoint: 'main' } });
+  const bindGroup = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: workBuf } }] });
+
+  const enc = device.createCommandEncoder();
+  for (let k = 0; k < K; k++) {
+    // GPU writes a timestamp at the beginning and the end of this pass
+    const pass = enc.beginComputePass({ timestampWrites: { querySet, beginningOfPassWriteIndex: 2 * k, endOfPassWriteIndex: 2 * k + 1 } });
+    pass.setPipeline(pipeline); pass.setBindGroup(0, bindGroup);
+    pass.dispatchWorkgroups(1 + (k % 12) * 8);    // different amounts of work
+    pass.end();
+  }
+  enc.resolveQuerySet(querySet, 0, 2 * K, resolveBuf, 0);
+  device.queue.submit([enc.finish()]);
+  const ts = new BigUint64Array(await readBuffer(device, resolveBuf, 16 * K));   // nanoseconds, 64-bit
+
+  // How many low bits are always zero? (16 => rounded to 65536 ns)
+  const trailingZeros = (v) => { if (v === 0n) return 64; let n = 0; while ((v & 1n) === 0n) { v >>= 1n; n++; } return n; };
+  let minTz = 64, allZero = true, monotonic = true;
+  const deltas = [];
+  for (let k = 0; k < K; k++) {
+    const begin = ts[2 * k], end = ts[2 * k + 1];
+    if (begin !== 0n || end !== 0n) allZero = false;
+    if (begin !== 0n) minTz = Math.min(minTz, trailingZeros(begin));
+    if (end !== 0n) minTz = Math.min(minTz, trailingZeros(end));
+    if (k && begin < ts[2 * k - 2]) monotonic = false;
+    deltas.push(Number(end - begin));
+  }
+  Object.assign(result, { supported: true, allZero, monotonic, minTrailingZeroBits: minTz,
+                          quantizedTo65536ns: minTz >= 16, effectiveResolutionNs: minTz < 64 ? 2 ** minTz : null });
+  show('Timestamp resolution', result);
+  // Histogram of measured pass durations
+  const counts = {};
+  for (const d of deltas) counts[d] = (counts[d] || 0) + 1;
+  const keys = Object.keys(counts).map(Number).sort((a, b) => a - b);
+  showBars('Measured pass durations (ns) -> how often', keys, keys.map(k => counts[k]));
+  show('First 3 raw timestamps (ns)', Array.from(ts.subarray(0, 6), (v, i) => ({ index: i, value: v.toString(), 'low 16 bits': Number(v & 0xFFFFn) })));
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

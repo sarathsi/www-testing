@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B11 · Color conversion and blending precision</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>B11 · Color conversion and blending precision</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>(1) Writes 1024 exact values into 8-bit, sRGB and 10-bit textures and checks the rounding. (2) Blends 64 layers of 2%-opaque color on top of each other in four formats; tiny rounding differences add up layer after layer.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Rounding rules for float → 8-bit conversion and blending precision differ slightly between GPUs. The hashes form a small <b>signature</b>; "unormRoundMismatches = 0" means this GPU rounds exactly as the spec suggests.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+// A vertex shader that draws one big triangle covering the whole target.
+const FULLSCREEN_VS = `
+struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
+  var p = array<vec2f, 3>(vec2f(-1.0, -3.0), vec2f(3.0, 1.0), vec2f(-1.0, 1.0));
+  var o: VO;
+  o.pos = vec4f(p[i], 0.0, 1.0);
+  o.uv = vec2f(p[i].x * 0.5 + 0.5, 0.5 - p[i].y * 0.5);
+  return o;
+}`;
+
+const FS = `
+@fragment fn ramp(v: VO) -> @location(0) vec4f {
+  let idx = floor(v.pos.y) * 32.0 + floor(v.pos.x);   // pixel number 0..1023
+  return vec4f(idx / 1023.0, (idx + 0.5) / 1024.0 / 4.0, fract(idx * 0.618034), 1.0);
+}
+@fragment fn layer(v: VO) -> @location(0) vec4f { return vec4f(0.3 + v.uv.x * 0.01, 0.6, 0.9 * v.uv.y, 0.02); }`;
+
+runTest('B11', async function () {
+  const { device } = await getDevice();
+  const W = 32, H = 32;
+  const module = device.createShaderModule({ code: FULLSCREEN_VS + FS });
+  // Draws `layers` full-screen triangles with the given fragment shader and returns the pixels.
+  async function draw(format, bytesPerPixel, entry, layers, blend) {
+    const target = device.createTexture({ size: [W, H], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const pipe = device.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'vs' },
+      fragment: { module, entryPoint: entry, targets: [{ format, blend }] } });
+    const enc = device.createCommandEncoder();
+    const rp = enc.beginRenderPass({ colorAttachments: [{ view: target.createView(), loadOp: 'clear', clearValue: [0, 0, 0, 1], storeOp: 'store' }] });
+    rp.setPipeline(pipe);
+    for (let i = 0; i < layers; i++) rp.draw(3);
+    rp.end();
+    device.queue.submit([enc.finish()]);
+    return await readTexture(device, target, W, H, bytesPerPixel);
+  }
+  const result = {};
+  const ramp = new Uint8Array(await draw('rgba8unorm', 4, 'ramp', 1));
+  showImage('rgba8unorm ramp (what gets hashed)', ramp, W, H, 6);
+  let mismatches = 0;
+  for (let i = 0; i < 1024; i++) if (ramp[i * 4] !== Math.round(i / 1023 * 255)) mismatches++;
+  result.unormRamp = await sha256(ramp);
+  result.unormRoundMismatches = mismatches;
+  result.srgbRamp = await sha256(await draw('rgba8unorm-srgb', 4, 'ramp', 1));
+  result.rgb10a2Ramp = await sha256(await draw('rgb10a2unorm', 4, 'ramp', 1));
+  const blend = { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
+                  alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
+  for (const [format, bpp] of [['rgba8unorm', 4], ['rgb10a2unorm', 4], ['rgba16float', 8], ['rgba8unorm-srgb', 4]]) {
+    const px = await draw(format, bpp, 'layer', 64, blend);
+    result['accum64_' + format] = await sha256(px);
+    if (format === 'rgba8unorm') showImage('64 blended layers, rgba8unorm', px, W, H, 6);
+  }
+  show('Results', result);
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

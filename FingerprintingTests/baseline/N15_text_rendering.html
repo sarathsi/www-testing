@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N15 · Text and emoji rendering metrics</title>
+<link rel="stylesheet" href="../lib/style.css">
+<script src="../lib/helpers.js"></script>
+<script src="../lib/mate60_baseline.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>N15 · Text and emoji rendering metrics</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Puts 30 emoji and special characters into the page and measures their exact rendered size with <code>getBoundingClientRect()</code> (sub-pixel precision). No canvas is used, so this works even when canvas readback is blocked or randomized.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Glyph sizes depend on the installed emoji font and its version, the text shaping engine and the font fallback order. The result is stable per OS version and differs between vendors.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (baseline reference run)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const CHARS = ['😀', '😃', '👍🏽', '🧑‍💻', '🏳️‍🌈', '🇫🇮', '🇨🇳', '🫠', '🥹', '🪿', '🩷', '🫨', '❤️', '✅', '☺️', '©', '™', '€', '₹', '∑',
+  '∫', '√', '漢', '한', 'あ', 'ﷺ', 'א', 'अ', 'ก', 'Ꭰ'];
+
+runTest('N15', async function () {
+  const box = document.createElement('div');
+  box.style.cssText = 'position:absolute;top:-9999px;font-size:40px;white-space:nowrap';
+  document.body.appendChild(box);
+  const sizes = {};
+  for (const ch of CHARS) {
+    const span = document.createElement('span');
+    span.textContent = ch;
+    box.appendChild(span);
+    const r = span.getBoundingClientRect();
+    sizes[ch] = r.width.toFixed(4) + ' x ' + r.height.toFixed(4);
+  }
+  box.remove();
+  show('Rendered size of each character at 40px (width x height)', Object.keys(sizes).map(ch => ({ character: ch, size: sizes[ch] })));
+  return { glyphSizes: sizes, glyphHash: await sha256(stableStringify(sizes)) };
+});
+</script>
+</body>
+</html>

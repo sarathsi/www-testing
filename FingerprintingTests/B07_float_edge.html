@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B07 · Special float values and integer edge cases</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>B07 · Special float values and integer edge cases</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Feeds 22 special numbers (0, -0, tiny "denormal" numbers, the largest float, infinity, NaN, 0.5, 2.5, ...) into 53 operations (<code>a*1</code>, <code>min</code>, <code>round</code>, <code>i32(a)</code>, <code>pack4x8unorm</code>, integer division, ...) for every pair of values, i.e. 484 x 53 results.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>GPUs differ in whether they flush denormals to zero, how <code>min/max</code> treat NaN, how NaN bits look, and how they round. These answers are stable per GPU/driver, so they are a <b>signature</b>. The table shows the human-readable probes; on the Mate60 denormals are kept (not flushed).</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const V = [0x00000000, 0x80000000, 0x3f800000, 0xbf800000, 0x00000001, 0x007fffff, 0x00800000,
+           0x7f7fffff, 0x7f800000, 0xff800000, 0x7fc00000, 0x7f800001, 0x3f000000, 0x3fc00000,
+           0x40200000, 0xbf000000, 0xc0200000, 0x4b800001, 0x4f000000, 0xcf000001, 0x33800000, 0x477fe000];
+const VALUE_NAMES = ['0', '-0', '1', '-1', 'denorm min', 'denorm max', 'min normal', 'FLT_MAX', '+Inf', '-Inf',
+                     'qNaN', 'sNaN', '0.5', '1.5', '2.5', '-0.5', '-2.5', '16777218', '2^31', '-2^31-256', '2^-24', '65504'];
+const OPS = [
+  'f(a * 1.0)', 'f(a + b)', 'f(a * b)', 'f(a / b)', 'f(min(a, b))', 'f(max(a, b))',
+  'select(0u, 1u, a < b)', 'select(0u, 1u, a == a)', 'f(round(a))', 'f(floor(a))', 'f(sqrt(a))',
+  'bitcast<u32>(i32(a))', 'u32(a)', 'f(fma(a, b, 1.0))', 'f(quantizeToF16(a))',
+  'pack4x8unorm(vec4f(a, b, 0.5, 0.25))', 'pack4x8snorm(vec4f(a, b, -0.5, 0.25))', 'pack2x16float(vec2f(a, b))',
+  'pack2x16unorm(vec2f(a, b))', 'f(frexp(a).fract)', 'bitcast<u32>(frexp(a).exp)', 'f(ldexp(a, 10))',
+  'f(sign(a))', 'f(abs(a))', 'f(trunc(a))', 'f(clamp(a, 0.0, 1.0))', 'f(saturate(a))', 'f(a - a)',
+  'f(exp(a))', 'f(1.0 / a)', 'f(inverseSqrt(a))', 'f(dot(vec2f(a, b), vec2f(b, a)))', 'f(mix(a, b, 0.3))',
+  'f(step(a, b))', 'f(fract(a))', 'f(modf(a).fract)', 'f(a % b)', 'f(log(a))', 'f(pow(a, b))',
+  'f(unpack2x16float(bitcast<u32>(a)).x)', 'f(unpack4x8snorm(bitcast<u32>(a)).w)',
+  'bitcast<u32>(ia / ib)', 'bitcast<u32>(ia % ib)', 'bitcast<u32>(ia * ib)', 'ua / ub', 'ua % ub',
+  'bitcast<u32>(ia >> 31u)', 'countOneBits(ua)', 'firstLeadingBit(ua)', 'reverseBits(ua)',
+  'extractBits(ua, 3u, 9u)', 'bitcast<u32>(firstLeadingBit(ia))', 'bitcast<u32>(dot4I8Packed(ua, ub))',
+];
+
+runTest('B07', async function () {
+  const { device } = await getDevice();
+  const K = V.length, P = K * K;
+  // every pair (a, b) of special values
+  const A = new Uint32Array(P), B = new Uint32Array(P);
+  for (let i = 0; i < K; i++) for (let j = 0; j < K; j++) { A[i * K + j] = V[i]; B[i * K + j] = V[j]; }
+  const cases = OPS.map((e, k) => `case ${k}u: { r = ${e}; }`).join('\n    ');
+  const code = `
+@group(0) @binding(0) var<storage, read> A: array<u32>;
+@group(0) @binding(1) var<storage, read> B: array<u32>;
+@group(0) @binding(2) var<storage, read_write> O: array<u32>;
+fn f(x: f32) -> u32 { return bitcast<u32>(x); }
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
+  if (g.x >= ${P}u) { return; }
+  let ua = A[g.x]; let ub = B[g.x];
+  let a = bitcast<f32>(ua); let b = bitcast<f32>(ub);
+  let ia = bitcast<i32>(ua); let ib = bitcast<i32>(ub);
+  var r: u32 = 0u;
+  switch g.y {
+    ${cases}
+    default: {}
+  }
+  O[g.y * ${P}u + g.x] = r;
+}`;
+  const out = storageBuffer(device, P * OPS.length * 4);
+  await runCompute(device, code, [storageBuffer(device, A), storageBuffer(device, B), out], [Math.ceil(P / 64), OPS.length]);
+  const O = new Uint32Array(await readBuffer(device, out, P * OPS.length * 4));
+
+  const ops = {};
+  for (let k = 0; k < OPS.length; k++) ops[OPS[k]] = await sha256(O.slice(k * P, k * P + P));
+  // read one result: operation name, index of a, index of b
+  const at = (op, i, j) => O[OPS.indexOf(op) * P + i * K + j] >>> 0;
+  const hex = (u) => '0x' + u.toString(16).padStart(8, '0');
+  const probes = {
+    denormMinTimes1: hex(at('f(a * 1.0)', 4, 0)), denormMaxTimes1: hex(at('f(a * 1.0)', 5, 0)),
+    denormPlusZero: hex(at('f(a + b)', 4, 0)), snanTimes1: hex(at('f(a * 1.0)', 11, 0)),
+    qnanTimes1: hex(at('f(a * 1.0)', 10, 0)),
+    minWithNaN: hex(at('f(min(a, b))', 2, 10)), maxWithNaN: hex(at('f(max(a, b))', 2, 10)),
+    nanEqNaN: at('select(0u, 1u, a == a)', 10, 0),
+    round0_5: hex(at('f(round(a))', 12, 0)), round2_5: hex(at('f(round(a))', 14, 0)),
+    roundNeg2_5: hex(at('f(round(a))', 16, 0)), floorNeg0: hex(at('f(floor(a))', 1, 0)),
+    sqrtNeg0: hex(at('f(sqrt(a))', 1, 0)), sqrtNeg1: hex(at('f(sqrt(a))', 3, 0)),
+    i32OfInf: hex(at('bitcast<u32>(i32(a))', 8, 0)), i32OfNaN: hex(at('bitcast<u32>(i32(a))', 10, 0)),
+    u32OfNeg1: hex(at('u32(a)', 3, 0)),
+    quantizeF16Max: hex(at('f(quantizeToF16(a))', 21, 0)), quantizeF16Denorm: hex(at('f(quantizeToF16(a))', 20, 0)),
+    oneOverNeg0: hex(at('f(1.0 / a)', 1, 0)), infMinusInf: hex(at('f(a - a)', 8, 0)),
+    zeroDivZero: hex(at('f(a / b)', 0, 0)), int0div0: hex(at('bitcast<u32>(ia / ib)', 0, 0)),
+    expOfMax: hex(at('f(exp(a))', 7, 0)), fmaDenorm: hex(at('f(fma(a, b, 1.0))', 4, 4)),
+  };
+  show('Readable probes (result bits in hex)', probes);
+  note('Examples: denormMinTimes1 = 0x00000001 means tiny numbers are kept; 0x00000000 would mean they are flushed to zero. ' +
+       'Values used: ' + VALUE_NAMES.map((n, i) => i + '=' + n).join(', '));
+  show('One hash per operation (over all 484 pairs)', OPS.map(o => ({ operation: o, hash: ops[o] })));
+  const result = { ops, probes, allHash: await sha256(O) };
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

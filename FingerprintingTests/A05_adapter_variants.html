@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A05 · requestAdapter() options</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>A05 · requestAdapter() options</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Calls <code>requestAdapter()</code> with different options (<code>powerPreference</code>, <code>forceFallbackAdapter</code>, <code>featureLevel</code>, <code>xrCompatible</code>) and compares the adapters. Laptops with two GPUs return different adapters for low-power and high-performance.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>If the options give different GPUs, the page learns the machine has dual GPUs, or a software (fallback) GPU. On the Mate60 all options return the same adapter and the fallback adapter is <code>null</code>.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+runTest('A05', async function () {
+  const variants = {
+    default: undefined,
+    lowPower: { powerPreference: 'low-power' },
+    highPerf: { powerPreference: 'high-performance' },
+    fallback: { forceFallbackAdapter: true },
+    compat: { featureLevel: 'compatibility' },
+    core: { featureLevel: 'core' },
+    xr: { xrCompatible: true },
+  };
+  const result = {};
+  const rows = [];
+  let defaultFeatures = [];
+  for (const name of Object.keys(variants)) {
+    const adapter = await navigator.gpu.requestAdapter(variants[name]);
+    if (!adapter) { result[name] = null; rows.push({ option: name, adapter: 'null (none)' }); continue; }
+    const info = {};
+    for (const k of Object.getOwnPropertyNames(GPUAdapterInfo.prototype))
+      if (Object.getOwnPropertyDescriptor(GPUAdapterInfo.prototype, k).get) info[k] = adapter.info[k];
+    const features = Array.from(adapter.features).sort();
+    const limits = {};
+    for (const k in adapter.limits) limits[k] = adapter.limits[k];
+    if (name === 'default') defaultFeatures = features;
+    const entry = {
+      info,
+      featuresHash: await sha256(stableStringify(features)),
+      featureCount: features.length,
+      limitsHash: await sha256(stableStringify(limits)),
+      featuresNotInDefault: features.filter(f => !defaultFeatures.includes(f)),
+      featuresMissingVsDefault: defaultFeatures.filter(f => !features.includes(f)),
+    };
+    if (adapter.featureLevel !== undefined) entry.featureLevel = adapter.featureLevel;
+    result[name] = entry;
+    rows.push({ option: name, adapter: info.vendor + ' / ' + info.architecture, features: entry.featureCount,
+                featuresHash: entry.featuresHash, limitsHash: entry.limitsHash });
+  }
+  show('One row per requestAdapter() option', rows, ['option', 'adapter', 'features', 'featuresHash', 'limitsHash']);
+  note('Same hashes in every row = the same GPU is returned whatever the page asks for.');
+  return result;
+});
+</script>
+</body>
+</html>

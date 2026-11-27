@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C04 · GPU core timing signature (DrawnApart-style)</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>C04 · GPU core timing signature (DrawnApart-style)</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Workgroup 0 acts as a <b>clock</b>: it keeps incrementing an atomic counter. 63 other workgroups do the same amount of work and record the clock value when they start and finish. Their durations should all be equal; on real hardware some GPU cores are slightly faster or slower. The bar chart shows each workgroup's duration relative to the average. Run the test several times, or reload: the shape stays the same.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>This per-core speed pattern is the timing <b>signature</b>. It works although Chrome rounds its timers, because the clock is built inside the GPU. The DrawnApart research (2022) showed such patterns can differ between two units of the same phone model. On the Mate60 the pattern repeats with correlation r ≈ 0.98–0.999 across runs and browser restarts.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const NW = 64;
+const CODE = `
+@group(0) @binding(0) var<storage, read_write> C: array<atomic<u32>, 4>;
+@group(0) @binding(1) var<storage, read_write> R: array<u32>;
+@group(0) @binding(2) var<storage, read_write> D: array<f32>;
+@compute @workgroup_size(64) fn main(@builtin(workgroup_id) w: vec3u, @builtin(local_invocation_index) li: u32) {
+  if (w.x == 0u) {                               // workgroup 0 = the clock
+    for (var k = 0u; k < 6000u; k++) { atomicAdd(&C[0], 1u); }
+    return;
+  }
+  var t0 = 0u;
+  if (li == 0u) { t0 = atomicLoad(&C[0]); }       // start time
+  var x = f32(li + w.x);
+  for (var k = 0u; k < 3000u; k++) { x = sin(x) * 1.0001 + 0.37; }   // fixed amount of work
+  D[w.x * 64u + li] = x;
+  workgroupBarrier();
+  if (li == 0u) { let t1 = atomicLoad(&C[0]); R[w.x * 2u] = t0; R[w.x * 2u + 1u] = t1; }   // end time
+}`;
+
+function correlation(a, b) {
+  const ma = a.reduce((s, v) => s + v, 0) / a.length, mb = b.reduce((s, v) => s + v, 0) / b.length;
+  let n = 0, da = 0, db = 0;
+  for (let i = 0; i < a.length; i++) { n += (a[i] - ma) * (b[i] - mb); da += (a[i] - ma) ** 2; db += (b[i] - mb) ** 2; }
+  return da && db ? n / Math.sqrt(da * db) : 0;
+}
+
+runTest('C04', async function () {
+  const { device } = await getDevice();
+  const trials = 10, profiles = [];
+  let advancing = 0;
+  for (let t = 0; t < trials; t++) {
+    const C = storageBuffer(device, 16), R = storageBuffer(device, NW * 8), D = storageBuffer(device, NW * 64 * 4);
+    await runCompute(device, CODE, [C, R, D], NW);
+    const r = new Uint32Array(await readBuffer(device, R, NW * 8));
+    const durations = [];
+    for (let w = 1; w < NW; w++) { const d = r[w * 2 + 1] - r[w * 2]; durations.push(d); if (d > 0) advancing++; }
+    profiles.push(durations);
+  }
+  // average profile over the trials, divided by its mean (1.00 = average speed)
+  const mean = profiles[0].map((_, i) => profiles.reduce((s, p) => s + p[i], 0) / trials);
+  const mu = mean.reduce((s, v) => s + v, 0) / mean.length || 1;
+  const normalized = mean.map(v => +(v / mu).toFixed(3));
+  showBars('Duration of each workgroup relative to average (the "signature")', normalized.map((_, i) => i + 1), normalized, true);
+  note('Bars are zoomed: the shortest bar is the fastest workgroup, the longest the slowest. The numbers are the real ratios (1.00 = average).');
+
+  // Compare this run with the previous run in this browser (saved in localStorage)
+  let previous = null;
+  try { previous = JSON.parse(localStorage.getItem('C04_profile') || 'null'); } catch (e) {}
+  const half1 = profiles[0].map((_, i) => profiles.slice(0, 5).reduce((s, p) => s + p[i], 0));
+  const half2 = profiles[0].map((_, i) => profiles.slice(5).reduce((s, p) => s + p[i], 0));
+  const summary = { 'clock advanced during work': advancing > trials * (NW - 1) * 0.5,
+                    'split-half correlation (this run)': +correlation(half1, half2).toFixed(3) };
+  if (previous && previous.length === normalized.length) summary['correlation with previous run'] = +correlation(previous, normalized).toFixed(3);
+  else summary['correlation with previous run'] = 'run the test again (or reload) to compare';
+  try { localStorage.setItem('C04_profile', JSON.stringify(normalized)); } catch (e) {}
+  show('Is the pattern repeatable? (1.0 = identical shape)', summary);
+  device.destroy();
+  return { clockAdvancesDuringWork: summary['clock advanced during work'], normalizedProfile: normalized };
+});
+</script>
+</body>
+</html>

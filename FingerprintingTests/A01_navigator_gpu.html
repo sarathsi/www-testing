@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A01 · navigator.gpu basics</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>A01 · navigator.gpu basics</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Checks the most basic WebGPU facts a page can read without even asking for a GPU: whether <code>navigator.gpu</code> exists, which WGSL language features the browser supports, the preferred canvas format, and the list of <code>GPU*</code> JavaScript classes and their methods. It also checks if WebGPU works inside a Web Worker.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p><code>getPreferredCanvasFormat()</code> returns <b>rgba8unorm</b> on Android/OHOS and <b>bgra8unorm</b> on desktop, so it reveals the platform type. The WGSL feature list and the set of GPU* classes change with each Chromium version, so they reveal the browser version even if the User-Agent is faked.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+runTest('A01', async function () {
+  const gpu = navigator.gpu;                       // undefined if WebGPU is not available
+
+  // 1. Simple facts
+  const basics = {
+    hasNavigatorGpu: !!gpu,
+    isSecureContext: isSecureContext,              // WebGPU only works in secure contexts (https, localhost, file)
+    preferredCanvasFormat: gpu ? gpu.getPreferredCanvasFormat() : null,
+  };
+  show('Basic facts', basics);
+
+  // 2. WGSL language features (a Set of strings)
+  const wgslLanguageFeatures = gpu ? Array.from(gpu.wgslLanguageFeatures).sort() : null;
+  show('navigator.gpu.wgslLanguageFeatures', (wgslLanguageFeatures || []).map(f => ({ feature: f })));
+
+  // 3. Every global class whose name starts with "GPU", and its methods/properties
+  const gpuInterfaces = Object.getOwnPropertyNames(self).filter(n => n.startsWith('GPU')).sort();
+  const gpuMembers = {};
+  for (const name of gpuInterfaces) {
+    const proto = self[name] && self[name].prototype;
+    if (proto) gpuMembers[name] = Object.getOwnPropertyNames(proto).filter(m => m !== 'constructor').sort();
+  }
+  show('GPU* classes exposed by this browser (' + gpuInterfaces.length + ')',
+       gpuInterfaces.map(n => ({ class: n, members: (gpuMembers[n] || []).join(', ') })));
+
+  // 4. Constant tables (bit values of usage flags)
+  const gpuUsageConstants = {
+    GPUBufferUsage: Object.fromEntries(Object.entries(GPUBufferUsage)),
+    GPUTextureUsage: Object.fromEntries(Object.entries(GPUTextureUsage)),
+    GPUShaderStage: Object.fromEntries(Object.entries(GPUShaderStage)),
+  };
+
+  // 5. Does WebGPU exist inside a Worker? (start a tiny worker from a Blob)
+  const workerHasGpu = await new Promise((resolve) => {
+    const code = 'postMessage({gpu: !!self.navigator.gpu, fmt: self.navigator.gpu ? self.navigator.gpu.getPreferredCanvasFormat() : null})';
+    const worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+    worker.onmessage = (e) => { resolve(e.data); worker.terminate(); };
+    worker.onerror = (e) => resolve('error: ' + e.message);
+    setTimeout(() => resolve('timeout'), 5000);
+  });
+  show('WebGPU inside a Worker', workerHasGpu);
+
+  return Object.assign({}, basics, { wgslLanguageFeatures, gpuInterfaces, gpuMembers, gpuUsageConstants, workerHasGpu });
+});
+</script>
+</body>
+</html>

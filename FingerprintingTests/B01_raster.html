@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B01 · Rasterization (triangles, lines, points)</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>B01 · Rasterization (triangles, lines, points)</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Draws 24 random triangles, 64 lines and 256 points into a 64x64 texture with additive blending, reads the pixels back with <code>copyTextureToBuffer</code> + <code>mapAsync</code>, and hashes them. The random positions come from a fixed seed, so every device draws exactly the same shapes.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>GPUs differ in which pixels an edge, line or point covers (sub-pixel precision, line rasterization rules). Same shapes plus different pixels give a different hash, so the hash is a <b>GPU/driver signature</b>. The images below are what gets hashed.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const SHADER = `
+struct VO { @builtin(position) p: vec4f, @location(0) c: vec4f };
+@vertex fn vs(@location(0) pos: vec2f, @location(1) col: vec4f) -> VO {
+  var o: VO; o.p = vec4f(pos, 0.0, 1.0); o.c = col; return o;
+}
+@fragment fn fs(v: VO) -> @location(0) vec4f { return v.c; }`;
+
+// Builds vertex data: per vertex x, y, r, g, b, a (6 floats). Same seed = same shapes everywhere.
+function makeVertices(topology, seed, count) {
+  const random = rng(seed);
+  const verticesPerShape = topology === 'triangle-list' ? 3 : topology === 'line-list' ? 2 : 1;
+  const data = new Float32Array(count * verticesPerShape * 6);
+  let o = 0;
+  for (let i = 0; i < count; i++) {
+    const color = [random() * 0.3, random() * 0.3, random() * 0.3, 1];
+    for (let v = 0; v < verticesPerShape; v++) {
+      data[o++] = random() * 2 - 1;   // x in -1..1
+      data[o++] = random() * 2 - 1;   // y in -1..1
+      data.set(color, o); o += 4;
+    }
+  }
+  return data;
+}
+
+runTest('B01', async function () {
+  const { device } = await getDevice();
+  const W = 64, H = 64;
+  const module = device.createShaderModule({ code: SHADER });
+  const result = {};
+  for (const [topology, count] of [['triangle-list', 24], ['line-list', 64], ['point-list', 256]]) {
+    const target = device.createTexture({ size: [W, H], format: 'rgba8unorm',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const vertices = makeVertices(topology, 1234, count);
+    const vertexBuffer = device.createBuffer({ size: vertices.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(vertexBuffer, 0, vertices);
+    const pipeline = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: 24, attributes: [
+        { shaderLocation: 0, offset: 0, format: 'float32x2' },
+        { shaderLocation: 1, offset: 8, format: 'float32x4' }] }] },
+      fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba8unorm', blend: {
+        color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },      // additive: overlaps get brighter
+        alpha: { srcFactor: 'one', dstFactor: 'zero', operation: 'add' } } }] },
+      primitive: { topology },
+    });
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({ colorAttachments: [{ view: target.createView(), loadOp: 'clear',
+      clearValue: [0, 0, 0, 1], storeOp: 'store' }] });
+    pass.setPipeline(pipeline);
+    pass.setVertexBuffer(0, vertexBuffer);
+    pass.draw(vertices.length / 6);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+
+    const pixels = await readTexture(device, target, W, H, 4);       // read the pixels back
+    result[topology] = await sha256(pixels);                          // ... and hash them
+    // brighten for display (values are small)
+    const view = new Uint8Array(pixels).map((v, i) => (i % 4 === 3 ? 255 : Math.min(255, v * 3)));
+    showImage(topology + '   hash = ' + result[topology], view, W, H, 4);
+  }
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A02 · adapter.info (GPU identity)</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>A02 · adapter.info (GPU identity)</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Asks for a GPU adapter with <code>navigator.gpu.requestAdapter()</code> and reads every field of <code>adapter.info</code>. Each field is shown with a "hidden?" column. Chromium deliberately leaves <code>device</code> and <code>description</code> empty and does not expose driver/backend/memory fields unless the <code>--enable-webgpu-developer-features</code> flag is set.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p><code>vendor</code> and <code>architecture</code> (here "huawei" / "maleoon") are always visible by design and identify the GPU family. If <code>device</code> or <code>description</code> are NOT empty, the exact GPU model leaks; that would be a missing protection.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+runTest('A02', async function () {
+  const adapter = await navigator.gpu.requestAdapter();  // ask the browser for a GPU
+  const info = adapter.info;                             // GPUAdapterInfo object
+
+  // All property names (getters) defined on GPUAdapterInfo in THIS browser build
+  const getters = Object.getOwnPropertyNames(GPUAdapterInfo.prototype)
+      .filter(n => Object.getOwnPropertyDescriptor(GPUAdapterInfo.prototype, n).get).sort();
+
+  // Read each field
+  const values = {};
+  for (const name of getters) {
+    const v = info[name];
+    values[name] = (v !== null && typeof v === 'object') ? Array.from(v, x => JSON.parse(JSON.stringify(x))) : v;
+  }
+
+  // Fields that upstream Chromium hides unless developer features are on
+  const devOnly = ['driver', 'backend', 'type', 'd3dShaderModel', 'vkDriverVersion', 'powerPreference', 'memoryHeaps'];
+  const rows = [];
+  for (const name of getters.concat(devOnly.filter(n => !getters.includes(n)))) {
+    const present = getters.includes(name);
+    const v = values[name];
+    let hidden;
+    if (!present) hidden = 'hidden (field not exposed)';
+    else if (v === '' || v === undefined || v === null) hidden = 'hidden (empty)';
+    else hidden = 'VISIBLE';
+    rows.push({ field: name, value: present ? v : '-', 'hidden?': hidden });
+  }
+  show('adapter.info fields', rows, ['field', 'value', 'hidden?'], { highlight: r => r['hidden?'] === 'VISIBLE' });
+  note('Yellow rows are visible to every web page.');
+
+  const adapterGetters = Object.getOwnPropertyNames(GPUAdapter.prototype)
+      .filter(n => Object.getOwnPropertyDescriptor(GPUAdapter.prototype, n).get).sort();
+  const result = {
+    values, getters, adapterGetters,
+    legacyIsFallbackAdapter: 'isFallbackAdapter' in adapter ? adapter.isFallbackAdapter : '__absent__',
+    featureLevel: 'featureLevel' in adapter ? adapter.featureLevel : '__absent__',
+  };
+  show('Other adapter facts', { adapterGetters: adapterGetters.join(', '),
+                                legacyIsFallbackAdapter: result.legacyIsFallbackAdapter, featureLevel: result.featureLevel });
+  return result;
+});
+</script>
+</body>
+</html>

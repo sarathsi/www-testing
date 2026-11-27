@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N08 · JavaScript engine, math and Intl</title>
+<link rel="stylesheet" href="../lib/style.css">
+<script src="../lib/helpers.js"></script>
+<script src="../lib/mate60_baseline.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>N08 · JavaScript engine, math and Intl</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Computes JavaScript math functions whose last digits differ between engines/versions (<code>Math.tan(-1e300)</code>, <code>Math.sinh(1)</code>, ...), reads locale, time zone, calendar and number formatting from <code>Intl</code>, and checks engine quirks (error stack format, number of window globals, newest supported JS features).</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>These reveal the JS engine version (V8 14.4 in ArkWeb), the user's language/region and time zone. Time zone + language is a strong per-user signal; the global-property count also changes with injected browser scripts.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (baseline reference run)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+runTest('N08', async function () {
+  const math = {
+    'tan(-1e300)': Math.tan(-1e300), 'sinh(1)': Math.sinh(1), 'cosh(10)': Math.cosh(10), 'tanh(0.5)': Math.tanh(0.5),
+    'asinh(1)': Math.asinh(1), 'acosh(1e300)': Math.acosh(1e300), 'atanh(0.5)': Math.atanh(0.5),
+    'expm1(1)': Math.expm1(1), 'log1p(10)': Math.log1p(10), 'cbrt(100)': Math.cbrt(100),
+    'pow(PI,-100)': Math.pow(Math.PI, -100), 'exp(10)': Math.exp(10), 'atan2(0.04,-0.8)': Math.atan2(0.04, -0.8),
+    'sin(1e10)': Math.sin(1e10),
+  };
+  const dtf = Intl.DateTimeFormat().resolvedOptions();
+  const intl = {
+    locale: dtf.locale, calendar: dtf.calendar, numberingSystem: dtf.numberingSystem, timeZone: dtf.timeZone,
+    hourCycle: new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle || null,
+    timezoneOffsetMinutes: new Date(2026, 0, 1).getTimezoneOffset(),
+    numberFormat: new Intl.NumberFormat().format(1234567.891),
+    dateFormat: new Date(Date.UTC(2026, 0, 2, 3, 4, 5)).toLocaleString(),
+    collatorSort: ['a', 'ä', 'z', 'Å', 'ø'].sort(new Intl.Collator().compare).join(''),
+    supportedTimeZones: Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone').length : null,
+    supportedCurrencies: Intl.supportedValuesOf ? Intl.supportedValuesOf('currency').length : null,
+  };
+  let stackFirstLine = '';
+  try { null.x; } catch (e) { stackFirstLine = String(e.stack).split('\n')[0]; }
+  const engine = {
+    errorMessage: stackFirstLine,
+    evalToStringLength: eval.toString().length,
+    windowGlobalCount: Object.getOwnPropertyNames(window).length,
+    newestFeatures: {
+      'Array.fromAsync': typeof Array.fromAsync, 'Promise.try': typeof Promise.try, 'Iterator.from': typeof (self.Iterator && Iterator.from),
+      'Set.prototype.union': typeof Set.prototype.union, 'RegExp.escape': typeof RegExp.escape, 'Math.sumPrecise': typeof Math.sumPrecise,
+      'Error.isError': typeof Error.isError, 'Float16Array': typeof self.Float16Array, 'Temporal': typeof self.Temporal,
+    },
+  };
+  show('Math results (last digits are engine specific)', math);
+  show('Intl / locale / time zone', intl);
+  show('Engine quirks', engine);
+  return { math, mathHash: await sha256(stableStringify(math)), intl, engine };
+});
+</script>
+</body>
+</html>

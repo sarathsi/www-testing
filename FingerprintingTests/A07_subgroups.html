@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A07 · Subgroup sizes</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>A07 · Subgroup sizes</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Reads the subgroup (SIMD width) information from <code>adapter.info</code>. A subgroup is the group of GPU threads that run in lock-step; its size is a hardware property.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>On GPUs that support the <code>subgroups</code> feature the sizes (for example 16 or 32-64) reveal the GPU vendor family. On the Mate60 the feature is missing and both sizes are reported as 0.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+runTest('A07', async function () {
+  const adapter = await navigator.gpu.requestAdapter();
+  const info = adapter.info;
+  const result = {
+    subgroupMinSize: info.subgroupMinSize,
+    subgroupMaxSize: info.subgroupMaxSize,
+    subgroupMatrixConfigs: 'subgroupMatrixConfigs' in info ? Array.from(info.subgroupMatrixConfigs, c => JSON.parse(JSON.stringify(c))) : '__absent__',
+    hasSubgroupsFeature: adapter.features.has('subgroups'),
+    subgroupFeatures: Array.from(adapter.features).filter(f => f.includes('subgroup')).sort(),
+  };
+  show('Subgroup information', result);
+  return result;
+});
+</script>
+</body>
+</html>

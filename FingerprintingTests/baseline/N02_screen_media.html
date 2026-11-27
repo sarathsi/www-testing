@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N02 · Screen and display settings</title>
+<link rel="stylesheet" href="../lib/style.css">
+<script src="../lib/helpers.js"></script>
+<script src="../lib/mate60_baseline.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>N02 · Screen and display settings</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Reads the screen size, available size, pixel ratio, color depth and orientation, and evaluates CSS media queries for user and display settings: dark mode, reduced motion, contrast, color gamut, HDR, pointer type, hover, and so on.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Screen size + pixel ratio narrow the device down to a few phone models. Accessibility settings (dark mode, reduced motion, larger text) add per-user bits. All of this is available to every page without WebGPU.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (baseline reference run)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+// For each media feature, the list of values to try; the one that matches is the answer.
+const MEDIA = {
+  'prefers-color-scheme': ['light', 'dark'], 'prefers-reduced-motion': ['no-preference', 'reduce'],
+  'prefers-contrast': ['no-preference', 'more', 'less', 'custom'], 'prefers-reduced-transparency': ['no-preference', 'reduce'],
+  'prefers-reduced-data': ['no-preference', 'reduce'], 'forced-colors': ['none', 'active'], 'inverted-colors': ['none', 'inverted'],
+  'color-gamut': ['srgb', 'p3', 'rec2020'], 'dynamic-range': ['standard', 'high'], 'video-dynamic-range': ['standard', 'high'],
+  'pointer': ['none', 'coarse', 'fine'], 'any-pointer': ['none', 'coarse', 'fine'], 'hover': ['none', 'hover'],
+  'any-hover': ['none', 'hover'], 'display-mode': ['browser', 'standalone', 'fullscreen', 'minimal-ui'],
+  'update': ['none', 'slow', 'fast'], 'scripting': ['none', 'initial-only', 'enabled'], 'orientation': ['portrait', 'landscape'],
+};
+
+runTest('N02', async function () {
+  const media = {};
+  for (const feature of Object.keys(MEDIA)) {
+    const hit = MEDIA[feature].filter(v => matchMedia('(' + feature + ': ' + v + ')').matches);
+    media[feature] = hit.length ? hit.join(',') : '(none matched)';
+  }
+  let colorBits = 0;
+  for (let b = 0; b <= 16; b++) if (matchMedia('(color: ' + b + ')').matches) colorBits = b;
+  media.colorBitsPerComponent = colorBits;
+  const result = {
+    screen: { width: screen.width, height: screen.height, availWidth: screen.availWidth, availHeight: screen.availHeight,
+              colorDepth: screen.colorDepth, pixelDepth: screen.pixelDepth },
+    devicePixelRatio: devicePixelRatio,
+    orientation: screen.orientation ? screen.orientation.type + ' ' + screen.orientation.angle : null,
+    viewport: innerWidth + 'x' + innerHeight,
+    media,
+  };
+  show('Screen', Object.assign({}, result.screen, { devicePixelRatio: result.devicePixelRatio, orientation: result.orientation,
+                                                    viewport: result.viewport }));
+  show('CSS media queries (user / display settings)', media);
+  return result;
+});
+</script>
+</body>
+</html>

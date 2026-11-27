@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N09 · Timers and isolation</title>
+<link rel="stylesheet" href="../lib/style.css">
+<script src="../lib/helpers.js"></script>
+<script src="../lib/mate60_baseline.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>N09 · Timers and isolation</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Measures the smallest step of <code>performance.now()</code> and <code>Date.now()</code>, checks whether the page is cross-origin isolated (which enables high-resolution timers and <code>SharedArrayBuffer</code>), and reads Chrome's <code>performance.memory.jsHeapSizeLimit</code>, which depends on device RAM.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Precise timers enable timing side channels (cache attacks, Spectre) without any GPU API. Chromium rounds <code>performance.now()</code> to 100 µs when not cross-origin isolated (same as the WebGPU C02 result). The heap limit reveals a RAM class.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (baseline reference run)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+function minStep(clock, ms) {
+  const steps = [];
+  let last = clock();
+  const end = performance.now() + ms;
+  while (performance.now() < end) { const t = clock(); if (t !== last) { steps.push(t - last); last = t; } }
+  return steps.length ? Math.min(...steps) : null;
+}
+
+runTest('N09', async function () {
+  const result = {
+    perfNowMinStepUs: +(minStep(() => performance.now(), 200) * 1000).toFixed(1),
+    dateNowMinStepMs: minStep(() => Date.now(), 200),
+    crossOriginIsolated: self.crossOriginIsolated,
+    sharedArrayBuffer: typeof SharedArrayBuffer,
+    jsHeapSizeLimit: performance.memory ? performance.memory.jsHeapSizeLimit : null,
+  };
+  // A rough "CPU speed class": how many loop iterations in 50 ms
+  let n = 0;
+  const end = performance.now() + 50;
+  while (performance.now() < end) { for (let i = 0; i < 1000; i++) n++; }
+  result.cpuLoopClass = 2 ** Math.round(Math.log2(n));
+  show('Timers', result);
+  return result;
+});
+</script>
+</body>
+</html>

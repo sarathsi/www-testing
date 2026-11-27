@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C06 · GPU performance class</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>C06 · GPU performance class</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Copies a 32 MB buffer 8 times and runs a heavy multiply-add compute shader 6 times, timing both with <code>performance.now()</code> and <code>onSubmittedWorkDone()</code>. The results are rounded to the nearest power of two (a "class").</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Performance numbers vary from run to run, but the rough class (GB/s, GFLOPS) separates low-end, mid-range and flagship GPUs.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const FMA = `
+@group(0) @binding(0) var<storage, read_write> o: array<vec4f>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
+  var a = vec4f(f32(g.x) * 1e-6); let b = vec4f(1.000001); let c = vec4f(1e-7);
+  for (var k = 0u; k < 1024u; k++) { a = fma(a, b, c); a = fma(a, b, c); a = fma(a, b, c); a = fma(a, b, c); }
+  o[g.x] = a;
+}`;
+
+runTest('C06', async function () {
+  const { device } = await getDevice();
+  const SIZE = 32 * 1024 * 1024;
+  const src = device.createBuffer({ size: SIZE, usage: GPUBufferUsage.COPY_SRC });
+  const dst = device.createBuffer({ size: SIZE, usage: GPUBufferUsage.COPY_DST });
+  const bandwidth = [];
+  for (let i = 0; i < 8; i++) {
+    const enc = device.createCommandEncoder();
+    enc.copyBufferToBuffer(src, 0, dst, 0, SIZE);
+    const t0 = performance.now();
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+    bandwidth.push(SIZE / ((performance.now() - t0) / 1000) / 1e9);   // GB/s
+  }
+  const WG = 2048;
+  const out = device.createBuffer({ size: WG * 64 * 16, usage: GPUBufferUsage.STORAGE });
+  const pipeline = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: FMA }), entryPoint: 'main' } });
+  const bindGroup = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: out } }] });
+  const gflops = [];
+  for (let i = 0; i < 6; i++) {
+    const enc = device.createCommandEncoder();
+    const p = enc.beginComputePass(); p.setPipeline(pipeline); p.setBindGroup(0, bindGroup); p.dispatchWorkgroups(WG); p.end();
+    const t0 = performance.now();
+    device.queue.submit([enc.finish()]);
+    await device.queue.onSubmittedWorkDone();
+    gflops.push(WG * 64 * 1024 * 4 * 4 * 2 / ((performance.now() - t0) / 1000) / 1e9);
+  }
+  device.destroy();
+  const bw = stats(bandwidth).median, gf = stats(gflops.slice(1)).median;
+  const result = { bandwidthClassGBs: 2 ** Math.round(Math.log2(bw)), gflopsClass: 2 ** Math.round(Math.log2(gf)) };
+  show('Measured', [Object.assign({ what: 'copy bandwidth GB/s' }, stats(bandwidth)), Object.assign({ what: 'FMA GFLOPS' }, stats(gflops))]);
+  show('Rounded performance class', result);
+  return result;
+});
+</script>
+</body>
+</html>

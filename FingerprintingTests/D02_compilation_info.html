@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D02 · Shader compiler messages</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>D02 · Shader compiler messages</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Compiles 10 small WGSL programs with deliberate errors and shows the messages from <code>shaderModule.getCompilationInfo()</code>: line, column and text. One of them is a huge array, compiled again as a pipeline to see whether the driver's compiler gives an error.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>The message wording, and the list of extensions in the "unknown enable" error, are specific to the Chromium/Tint version. That reveals the browser version even with a fake UA. The extension list also reveals which experimental Chromium extensions are built in.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const SOURCES = {
+  syntax: 'fn f( { }',
+  typeMismatch: 'fn f() { let a: u32 = 1.5; }',
+  unknownIdent: 'fn f() -> f32 { return qqq; }',
+  unknownEnable: 'enable chromium_this_does_not_exist; fn f() {}',
+  f16NotEnabled: 'fn f() { let a = 1.0h; }',
+  uniformityWarning: `@group(0) @binding(0) var<storage, read> s: array<f32>;
+@diagnostic(warning, derivative_uniformity) @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  var r = 0.0; if (s[u32(p.x)] > 0.0) { r = dpdx(p.x); } return vec4f(r); }`,
+  recursion: 'fn a() { a(); }',
+  hugeArray: 'var<private> x: array<f32, 100000000>; @compute @workgroup_size(1) fn m() { x[0] = 1.0; }',
+  shadowBuiltin: 'fn f() { let sin = 1.0; }',
+  ok: '@compute @workgroup_size(1) fn m() {}',
+};
+
+runTest('D02', async function () {
+  const { device } = await getDevice();
+  const result = {};
+  const rows = [];
+  for (const name of Object.keys(SOURCES)) {
+    device.pushErrorScope('validation');
+    const module = device.createShaderModule({ code: SOURCES[name] });
+    const info = await module.getCompilationInfo();   // list of {type, lineNum, linePos, message}
+    const err = await device.popErrorScope();
+    result[name] = {
+      messages: info.messages.map(m => ({ type: m.type, line: m.lineNum, pos: m.linePos, offset: m.offset, length: m.length, message: m.message })),
+      scopeError: err ? err.message.split('\n').slice(0, 4).join(' | ') : null,
+    };
+    if (!info.messages.length) rows.push({ shader: name, type: '-', where: '-', message: '(no messages)' });
+    for (const m of info.messages) rows.push({ shader: name, type: m.type, where: m.lineNum + ':' + m.linePos, message: m.message });
+  }
+  show('Compiler messages', rows);
+
+  // Same huge array, but as a pipeline
+  device.pushErrorScope('validation'); device.pushErrorScope('internal');
+  try {
+    await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: SOURCES.hugeArray }), entryPoint: 'm' } });
+    result.hugeArrayPipeline = 'created';
+  } catch (e) { result.hugeArrayPipeline = e.name + ': ' + e.message.slice(0, 400); }
+  const ie = await device.popErrorScope(), ve = await device.popErrorScope();
+  result.hugeArrayScopes = { internal: ie && ie.message.slice(0, 300), validation: ve && ve.message.slice(0, 300) };
+  show('Huge array as a pipeline', { result: result.hugeArrayPipeline });
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B06 · GPU math precision (f16)</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>B06 · GPU math precision (f16)</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Same idea as B05, but with 16-bit (half precision) floats, which needs the optional <code>shader-f16</code> feature. On GPUs without it the test just reports "not supported".</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Whether <code>shader-f16</code> exists is itself a fingerprint bit; on the Mate60 it does not. Where it exists, f16 rounding differs strongly between GPUs.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const N = 128;
+const FUNCS = [
+  ['sin', 'sin(x)', [-6, 6]], ['cos', 'cos(x)', [-6, 6]], ['exp', 'exp(x)', [-8, 8]], ['exp2', 'exp2(x)', [-12, 12]],
+  ['log', 'log(x)', [0.01, 100]], ['log2', 'log2(x)', [0.01, 100]], ['pow', 'pow(x, y)', [0.1, 4], [-2, 2]],
+  ['sqrt', 'sqrt(x)', [0, 100]], ['inverseSqrt', 'inverseSqrt(x)', [0.01, 100]], ['tanh', 'tanh(x)', [-4, 4]],
+  ['atan2', 'atan2(y, x)', [-10, 10], [-10, 10]], ['div', 'x / y', [-100, 100], [0.1, 7]],
+  ['mulAdd', 'x * y + x', [-10, 10], [-10, 10]], ['sum100', 'acc', [-1, 1], [-1, 1]],
+];
+
+runTest('B06', async function () {
+  const { device, features } = await getDevice(['shader-f16']);
+  if (!features.includes('shader-f16')) {
+    note('shader-f16 is NOT supported on this GPU/browser. That fact is the result.');
+    device.destroy();
+    return { supported: false };
+  }
+  const random = rng(7);
+  const X = new Float32Array(FUNCS.length * N), Y = new Float32Array(FUNCS.length * N);
+  FUNCS.forEach(([, , xr, yr], f) => {
+    for (let i = 0; i < N; i++) {
+      X[f * N + i] = xr[0] + (xr[1] - xr[0]) * random();
+      Y[f * N + i] = yr ? yr[0] + (yr[1] - yr[0]) * random() : 0;
+    }
+  });
+  const cases = FUNCS.map(([name, expr], f) => name === 'sum100'
+    ? `case ${f}u: { var acc = x; for (var k = 0; k < 100; k++) { acc = acc * h(0.97) + y; } r = acc; }`
+    : `case ${f}u: { r = ${expr}; }`).join('\n    ');
+  const code = `
+enable f16;
+alias h = f16;
+@group(0) @binding(0) var<storage, read> X: array<f32>;
+@group(0) @binding(1) var<storage, read> Y: array<f32>;
+@group(0) @binding(2) var<storage, read_write> O: array<f32>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
+  let idx = g.y * ${N}u + g.x;
+  let x = f16(X[idx]); let y = f16(Y[idx]);
+  var r: f16 = 0.0h;
+  switch g.y {
+    ${cases}
+    default: {}
+  }
+  O[idx] = f32(r);
+}`;
+  const out = storageBuffer(device, X.byteLength);
+  await runCompute(device, code, [storageBuffer(device, X), storageBuffer(device, Y), out], [N / 64, FUNCS.length]);
+  const O = new Float32Array(await readBuffer(device, out, X.byteLength));
+  const result = { supported: true, functions: {} };
+  const rows = [];
+  for (let f = 0; f < FUNCS.length; f++) {
+    result.functions[FUNCS[f][0]] = await sha256(O.slice(f * N, f * N + N));
+    rows.push({ function: FUNCS[f][1], 'first result': O[f * N], hash: result.functions[FUNCS[f][0]] });
+  }
+  result.allHash = await sha256(O);
+  show('f16 results', rows);
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

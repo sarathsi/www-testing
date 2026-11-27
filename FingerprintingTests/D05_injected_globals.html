@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D05 · Objects the browser adds to every page</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>D05 · Objects the browser adds to every page</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Compares the page's <code>window</code> with a fresh empty iframe: any global name that exists on this page but not in the empty iframe was added by the browser itself (or by this page). For each such object the test lists its methods. It <b>never calls</b> them.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>On Huawei Browser these objects (<code>_hwbrNative</code>, <code>arkMessager</code>, <code>ArkWebPageSceneReady</code>, ...) let any page recognise the browser in one line, even with a fake User-Agent. <code>_hwbrNative.invoke / invokeSync</code> is a bridge into native browser code that any web page can reach, so it deserves a security review. On desktop Chrome this list should be empty.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+runTest('D05', async function () {
+  // The browser injects some objects a moment AFTER the page loads, so wait first.
+  note('Waiting 3 seconds so the browser can finish injecting its scripts...');
+  await new Promise(res => setTimeout(res, 3000));
+  // A fresh iframe has only the standard globals
+  const frame = document.createElement('iframe');
+  frame.style.display = 'none';
+  document.body.appendChild(frame);
+  const standard = new Set(Object.getOwnPropertyNames(frame.contentWindow));
+  // Names created by these manual-test scripts themselves (helpers.js, mate60_results.js) are ignored
+  const ours = new Set(['MATE60', '__manualDone', '__manualResult']);
+  const extra = Object.getOwnPropertyNames(window)
+      .filter(n => !standard.has(n) && !ours.has(n) && !/^\d+$/.test(n) && typeof window[n] !== 'undefined' &&
+                   !(typeof window[n] === 'function' && /^(toText|el|output|note|show|showImage|showBars|showError|stableStringify|sha256|rng|getDevice|readBuffer|readTexture|storageBuffer|compileWGSL|runCompute|catchGpuError|stats|showMate60|compareWithMate60|runTest)$/.test(n)))
+      .sort();
+
+  const rows = [];
+  for (const name of extra) {
+    const v = window[name];
+    const members = [];
+    if (v && (typeof v === 'object' || typeof v === 'function')) {
+      let p = v, depth = 0;
+      while (p && p !== Object.prototype && p !== Function.prototype && depth < 3) {
+        for (const k of Object.getOwnPropertyNames(p)) if (k !== 'constructor' && !members.includes(k)) members.push(k);
+        p = Object.getPrototypeOf(p); depth++;
+      }
+    }
+    rows.push({ global: name, type: typeof v, 'members (NOT called)': members.join(', ') || '(none)' });
+  }
+  if (rows.length) show('Globals added by the browser', rows, null, { highlight: r => r.global === '_hwbrNative' });
+  else note('No extra globals found: this browser does not inject page-visible objects.', 'ok');
+
+  // Are they also present inside a same-origin iframe with real content (srcdoc)?
+  const docFrame = document.createElement('iframe');
+  docFrame.style.display = 'none';
+  docFrame.srcdoc = '<p>hello</p>';
+  document.body.appendChild(docFrame);
+  await new Promise(res => setTimeout(res, 1500));     // give the browser time to inject
+  const inFrame = {};
+  for (const name of ['_hwbrNative', 'arkMessager', 'sniffAllResources']) inFrame[name] = typeof docFrame.contentWindow[name];
+  show('Same names inside a same-origin srcdoc iframe', inFrame);
+  return { extraGlobals: extra.filter(n => n !== '0') };
+});
+</script>
+</body>
+</html>

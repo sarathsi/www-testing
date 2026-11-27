@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D04 · WebGL, User-Agent and device info</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>D04 · WebGL, User-Agent and device info</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Reads what a page can combine with WebGPU: WebGL's vendor/renderer strings including <code>WEBGL_debug_renderer_info</code> (the "unmasked" real GPU name), WebGL limits and extensions, the User-Agent, User-Agent Client Hints, <code>navigator.platform</code>, CPU core count, memory, screen size, language and time zone.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>This is the <b>biggest leak</b>: WebGPU hides the GPU model, but WebGL's <code>UNMASKED_RENDERER</code> gives it away ("Maleoon 910" on the Mate60). The UA also contains both "OpenHarmony 7.1" and "Android 10", <code>navigator.platform</code> says "Linux x86_64" on an arm64 phone, and Client Hints are empty. The rows marked in yellow are those leaks.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+function readWebGL(kind) {
+  const canvas = document.createElement('canvas');
+  const gl = canvas.getContext(kind);                    // 'webgl' or 'webgl2'
+  if (!gl) return null;
+  const P = (n) => { try { const v = gl.getParameter(n); return v && v.length !== undefined && typeof v !== 'string' ? Array.from(v) : v; } catch (e) { return 'ERR'; } };
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');   // gives the REAL GPU name
+  const out = {
+    VENDOR: P(gl.VENDOR), RENDERER: P(gl.RENDERER), VERSION: P(gl.VERSION),
+    SHADING_LANGUAGE_VERSION: P(gl.SHADING_LANGUAGE_VERSION),
+    UNMASKED_VENDOR: dbg ? P(dbg.UNMASKED_VENDOR_WEBGL) : null,
+    UNMASKED_RENDERER: dbg ? P(dbg.UNMASKED_RENDERER_WEBGL) : null,
+    extensions: (gl.getSupportedExtensions() || []).sort(),
+  };
+  const names = ['MAX_TEXTURE_SIZE', 'MAX_CUBE_MAP_TEXTURE_SIZE', 'MAX_RENDERBUFFER_SIZE', 'MAX_VIEWPORT_DIMS',
+    'MAX_VERTEX_ATTRIBS', 'MAX_VERTEX_UNIFORM_VECTORS', 'MAX_FRAGMENT_UNIFORM_VECTORS', 'MAX_VARYING_VECTORS',
+    'MAX_TEXTURE_IMAGE_UNITS', 'MAX_VERTEX_TEXTURE_IMAGE_UNITS', 'MAX_COMBINED_TEXTURE_IMAGE_UNITS',
+    'ALIASED_LINE_WIDTH_RANGE', 'ALIASED_POINT_SIZE_RANGE', 'MAX_SAMPLES', 'MAX_3D_TEXTURE_SIZE',
+    'MAX_ARRAY_TEXTURE_LAYERS', 'MAX_DRAW_BUFFERS', 'MAX_UNIFORM_BLOCK_SIZE', 'MAX_COLOR_ATTACHMENTS', 'SAMPLES'];
+  out.params = {};
+  for (const n of names) if (gl[n] !== undefined) out.params[n] = P(gl[n]);
+  const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (aniso) out.params.MAX_TEXTURE_MAX_ANISOTROPY = P(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+  out.precision = {};
+  for (const s of ['VERTEX_SHADER', 'FRAGMENT_SHADER']) for (const t of ['HIGH_FLOAT', 'MEDIUM_FLOAT', 'HIGH_INT']) {
+    const f = gl.getShaderPrecisionFormat(gl[s], gl[t]);
+    out.precision[s + '.' + t] = f ? [f.rangeMin, f.rangeMax, f.precision] : null;
+  }
+  out.contextAttributes = gl.getContextAttributes();
+  return out;
+}
+
+runTest('D04', async function () {
+  let uaCH = null;
+  if (navigator.userAgentData) {
+    try {
+      uaCH = await navigator.userAgentData.getHighEntropyValues(['architecture', 'bitness', 'model',
+        'platformVersion', 'fullVersionList', 'uaFullVersion', 'formFactors', 'wow64']);
+    } catch (e) { uaCH = 'THROWS:' + e.message; }
+  }
+  const webgl1 = readWebGL('webgl'), webgl2 = readWebGL('webgl2');
+  const result = {
+    webgl1, webgl2,
+    webglHash: await sha256(JSON.stringify([webgl1, webgl2])),
+    userAgent: navigator.userAgent, uaCH,
+    platform: navigator.platform, vendor: navigator.vendor,
+    hardwareConcurrency: navigator.hardwareConcurrency, deviceMemory: navigator.deviceMemory,
+    maxTouchPoints: navigator.maxTouchPoints, languages: navigator.languages,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    screen: { w: screen.width, h: screen.height, aw: screen.availWidth, ah: screen.availHeight,
+              colorDepth: screen.colorDepth, pixelDepth: screen.pixelDepth, dpr: devicePixelRatio },
+    pdfViewerEnabled: navigator.pdfViewerEnabled,
+  };
+  const g = webgl2 || webgl1 || {};
+  show('WebGL identity', { 'VENDOR (masked)': g.VENDOR, 'RENDERER (masked)': g.RENDERER, VERSION: g.VERSION,
+    'UNMASKED_VENDOR (real)': g.UNMASKED_VENDOR, 'UNMASKED_RENDERER (real GPU model)': g.UNMASKED_RENDERER,
+    'WebGL1 extensions': webgl1 ? webgl1.extensions.length : 0, 'WebGL2 extensions': webgl2 ? webgl2.extensions.length : 0 },
+    null, { highlight: r => r.name.startsWith('UNMASKED') && r.value });
+  show('Browser and device', { userAgent: result.userAgent, 'navigator.platform': result.platform, vendor: result.vendor,
+    'UA Client Hints': uaCH, hardwareConcurrency: result.hardwareConcurrency, deviceMemory: result.deviceMemory,
+    maxTouchPoints: result.maxTouchPoints, languages: result.languages, timezone: result.timezone, screen: result.screen },
+    null, { highlight: r => ['userAgent', 'navigator.platform', 'UA Client Hints'].includes(r.name) });
+  show('WebGL parameters', (webgl2 || webgl1 || { params: {} }).params);
+  return result;
+});
+</script>
+</body>
+</html>

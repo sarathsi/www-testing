@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N12 · Storage quota and permission states</title>
+<link rel="stylesheet" href="../lib/style.css">
+<script src="../lib/helpers.js"></script>
+<script src="../lib/mate60_baseline.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>N12 · Storage quota and permission states</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Reads the storage quota (<code>navigator.storage.estimate()</code>), whether storage is persisted, and the state (granted / denied / prompt) of 20 permissions via <code>navigator.permissions.query()</code>. Nothing is requested; only the current state is read.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Chromium sets the quota as a share of the free disk space, so the quota reveals the phone's storage size and how full it is (changes slowly). Permission states reveal what the user granted to this site before. Both work without WebGPU.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (baseline reference run)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const PERMISSIONS = ['geolocation', 'notifications', 'camera', 'microphone', 'clipboard-read', 'clipboard-write', 'persistent-storage',
+  'midi', 'accelerometer', 'gyroscope', 'magnetometer', 'ambient-light-sensor', 'background-sync', 'push', 'screen-wake-lock',
+  'idle-detection', 'storage-access', 'window-management', 'local-fonts', 'display-capture'];
+
+runTest('N12', async function () {
+  const result = {};
+  if (navigator.storage && navigator.storage.estimate) {
+    const e = await navigator.storage.estimate();
+    result.quotaBytes = e.quota;
+    result.quotaGB = +(e.quota / 1e9).toFixed(2);
+    result.usageBytes = e.usage;
+    result.persisted = navigator.storage.persisted ? await navigator.storage.persisted() : null;
+  }
+  const perms = {};
+  for (const name of PERMISSIONS) {
+    try {
+      const desc = name === 'push' ? { name, userVisibleOnly: true } : { name };
+      perms[name] = (await navigator.permissions.query(desc)).state;
+    } catch (e) { perms[name] = 'unsupported'; }
+  }
+  result.permissions = perms;
+  result.notificationPermission = window.Notification ? Notification.permission : null;
+  result.indexedDB = !!window.indexedDB;
+  try { localStorage.setItem('__t', '1'); localStorage.removeItem('__t'); result.localStorage = true; } catch (e) { result.localStorage = false; }
+  show('Storage', { 'quota (GB)': result.quotaGB, 'usage (bytes)': result.usageBytes, persisted: result.persisted,
+                    indexedDB: result.indexedDB, localStorage: result.localStorage });
+  show('Permission states', perms, null, { highlight: r => r.value === 'granted' });
+  return result;
+});
+</script>
+</body>
+</html>

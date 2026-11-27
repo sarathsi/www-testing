@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C07 · Shader cache: returning-visitor test (interactive)</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>C07 · Shader cache: returning-visitor test (interactive)</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>This is the full "recognise returning visitors" experiment, done by hand. The page compiles a shader whose text depends on the <b>salt</b> in the box, and compares the compile time with brand-new shaders. A ratio well below 0.5 means "cache hit": this browser compiled exactly this shader before.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Steps:<br>
+1) Press <b>New salt</b>, then <b>Run test</b>: expect "cold" (ratio around 1).<br>
+2) Run it again, or reload the page: expect "HIT".<br>
+3) Close and restart the browser, open this page, run: still "HIT", so the cache survives a restart.<br>
+4) Open the same page from another origin (for example <code>http://localhost:8791/manual/C07_cache_partition.html</code> instead of <code>127.0.0.1</code>) with the same salt typed into the box: "cold", so each site has its own cache.</p>
+</section>
+
+<section>
+<h2>Salt</h2>
+<p><label>Salt: <input id="salt" value="demo1234" size="12"></label> <button id="newsalt" class="small">New salt</button></p>
+</section>
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const body = (c) => `
+@group(0) @binding(0) var<storage, read_write> o: array<f32>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
+  var x = f32(g.x) * ${c};
+  for (var k = 0u; k < 64u; k++) { x = sin(x) * cos(x + ${c}) + exp2(-abs(x)) * tanh(x * ${c}); }
+  o[g.x] = x;
+}`;
+
+async function timeCompile(device, code) {
+  const t0 = performance.now();
+  await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code }), entryPoint: 'main' } });
+  return performance.now() - t0;
+}
+
+// The salt box: remembered in localStorage so a reload/restart keeps it.
+const saltBox = document.getElementById('salt');
+try { saltBox.value = localStorage.getItem('C07_salt') || saltBox.value; } catch (e) {}
+saltBox.addEventListener('change', () => { try { localStorage.setItem('C07_salt', saltBox.value); } catch (e) {} });
+document.getElementById('newsalt').addEventListener('click', () => {
+  saltBox.value = Math.random().toString(36).slice(2, 10);
+  try { localStorage.setItem('C07_salt', saltBox.value); } catch (e) {}
+});
+
+runTest('C07', async function () {
+  const salt = saltBox.value || '0';
+  const constant = (1 + (parseInt(salt, 36) % 100000) / 7919).toFixed(9);   // the salt becomes a number in the shader
+  const { device } = await getDevice();
+  await timeCompile(device, body((Math.random() * 10 + 3).toFixed(9)));     // warm up the compiler first
+  const probe = await timeCompile(device, body(constant));
+  const novel = [];
+  for (let i = 0; i < 4; i++) novel.push(await timeCompile(device, body((Math.random() * 10 + 3).toFixed(9))));
+  const novelMedian = stats(novel).median;
+  const ratio = probe / novelMedian;
+  const result = { origin: location.origin, salt, probeMs: +probe.toFixed(2), novelMedianMs: novelMedian,
+                   ratio: +ratio.toFixed(3), verdict: ratio < 0.5 ? 'HIT - compiled here before' : 'cold - never compiled on this origin' };
+  show('Result', result, null, { highlight: r => r.name === 'verdict' });
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

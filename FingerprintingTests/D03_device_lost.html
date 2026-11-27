@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D03 · Device lost and requestDevice errors</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>D03 · Device lost and requestDevice errors</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Destroys a device and reads <code>device.lost</code>; reuses an adapter that was already used; and asks for an unknown feature, an unsupported feature, a too-high limit and an unknown limit. Each error message is shown.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>On the Mate60 the "adapter consumed" error contains a Dawn <b>source file path and line number</b> (<code>Adapter.cpp:314</code>), which pins down the exact build. The other messages are generic.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+runTest('D03', async function () {
+  const result = {};
+  // 1. Destroy a device and wait for "lost"
+  const adapter = await navigator.gpu.requestAdapter();
+  const device = await adapter.requestDevice();
+  device.destroy();
+  const lost = await device.lost;
+  result.destroyed = { reason: lost.reason, message: lost.message };
+
+  // 2. An adapter can only create one device ("consumed")
+  try {
+    const d2 = await adapter.requestDevice();
+    result.secondRequestDevice = await Promise.race([
+      d2.lost.then(l => ({ reason: l.reason, message: l.message })),
+      new Promise(res => setTimeout(() => res('not-lost-after-2s'), 2000))]);
+  } catch (e) { result.secondRequestDevice = e.name + ': ' + e.message; }
+
+  // 3. Invalid requests (each on a fresh adapter)
+  async function tryRequest(desc) {
+    const a = await navigator.gpu.requestAdapter();
+    try { await a.requestDevice(desc(a)); return 'resolved'; } catch (e) { return e.name + ': ' + e.message; }
+  }
+  result.badFeature = await tryRequest(() => ({ requiredFeatures: ['no-such-feature'] }));
+  result.unsupportedFeature = await tryRequest(a => ({ requiredFeatures: ['texture-compression-bc'].filter(x => !a.features.has(x)) }));
+  result.limitTooHigh = await tryRequest(() => ({ requiredLimits: { maxBufferSize: 2 ** 52 } }));
+  result.unknownLimit = await tryRequest(() => ({ requiredLimits: { maxNoSuchLimit: 1 } }));
+
+  show('Messages', Object.keys(result).map(k => ({ case: k, message: typeof result[k] === 'string' ? result[k] : JSON.stringify(result[k]) })),
+       null, { highlight: r => /\.cpp:\d+/.test(r.message) });
+  note('Yellow = message contains a source file path (build detail).');
+  return result;
+});
+</script>
+</body>
+</html>

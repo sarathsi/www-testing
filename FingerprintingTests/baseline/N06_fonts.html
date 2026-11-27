@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N06 · Installed fonts</title>
+<link rel="stylesheet" href="../lib/style.css">
+<script src="../lib/helpers.js"></script>
+<script src="../lib/mate60_baseline.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>N06 · Installed fonts</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>For each of ~70 font names (Windows, macOS, Android, HarmonyOS, Samsung, Xiaomi, ...), draws a test string in that font with a generic fallback and compares the width/height with the fallback alone. A difference means the font is installed. Also measures the default serif / sans-serif / monospace / system-ui fonts.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>The installed font set identifies the OS and vendor (e.g. "HarmonyOS Sans" only on Huawei), and sometimes the OS version or region. It is one of the strongest classic fingerprints.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (baseline reference run)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const FONTS = ['HarmonyOS Sans', 'HarmonyOS Sans SC', 'HarmonyOS Sans TC', 'HarmonyOS Sans Condensed', 'HarmonyOS Sans Naskh Arabic',
+  'HwChinese-Medium', 'Noto Sans CJK SC', 'Noto Sans CJK JP', 'Noto Sans SC', 'Noto Serif CJK SC', 'Noto Sans', 'Noto Serif',
+  'Noto Color Emoji', 'Noto Sans Arabic', 'Noto Sans Devanagari', 'Noto Sans Thai', 'Noto Sans Hebrew', 'Noto Sans Mono',
+  'Roboto', 'Roboto Condensed', 'Roboto Mono', 'Roboto Flex', 'Google Sans', 'Google Sans Text', 'Product Sans', 'Droid Sans',
+  'Droid Sans Mono', 'Droid Serif', 'Cutive Mono', 'Coming Soon', 'Dancing Script', 'Carrois Gothic SC', 'Source Sans Pro',
+  'Source Han Sans SC', 'SamsungOne', 'Samsung Sans', 'SECRobotoLight', 'MiSans', 'MI Lan Pro', 'OPPOSans', 'vivo Sans', 'FZLanTingHei',
+  'Arial', 'Helvetica', 'Helvetica Neue', 'Times New Roman', 'Times', 'Courier New', 'Courier', 'Georgia', 'Verdana', 'Tahoma',
+  'Trebuchet MS', 'Comic Sans MS', 'Impact', 'Segoe UI', 'Segoe UI Emoji', 'Calibri', 'Cambria', 'Consolas', 'Microsoft YaHei',
+  'SimSun', 'SimHei', 'PingFang SC', 'Hiragino Sans', 'SF Pro', 'Menlo', 'Monaco', 'Apple Color Emoji', 'Ubuntu', 'DejaVu Sans',
+  'Liberation Sans', 'Cantarell'];
+const BASES = ['monospace', 'serif', 'sans-serif'];
+const TEXT = 'mmmmmmmmmmlli WwQq 1234 中文字体 ÅÉ';
+
+runTest('N06', async function () {
+  const ctx = document.createElement('canvas').getContext('2d');
+  // Width + height of TEXT in a given CSS font-family list
+  const measure = (family) => { ctx.font = '48px ' + family; const m = ctx.measureText(TEXT);
+                                return m.width.toFixed(3) + 'x' + (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent).toFixed(3); };
+  const base = {};
+  for (const b of BASES) base[b] = measure(b);
+  const installed = [];
+  for (const font of FONTS) {
+    // installed if, for any fallback, the size differs from the fallback alone
+    if (BASES.some(b => measure('"' + font + '", ' + b) !== base[b])) installed.push(font);
+  }
+  const generics = {};
+  for (const g of ['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'math', 'emoji', 'ui-rounded'])
+    generics[g] = measure(g);
+  let checkApi = null;
+  try { checkApi = FONTS.filter(f => document.fonts.check('16px "' + f + '"')).length; } catch (e) {}
+  const result = { installedFonts: installed, installedCount: installed.length, genericFontMetrics: generics,
+                   fontsHash: await sha256(stableStringify([installed, generics])) };
+  show('Installed fonts detected (' + installed.length + ' of ' + FONTS.length + ' tested)', installed.map(f => ({ font: f })));
+  show('Generic font families (width x height of the test string)', generics);
+  note('document.fonts.check() says ' + checkApi + ' fonts are available (less reliable).');
+  return result;
+});
+</script>
+</body>
+</html>

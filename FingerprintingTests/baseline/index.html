@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baseline Fingerprint Tests</title>
+<link rel="stylesheet" href="../lib/style.css">
+</head>
+<body>
+<p><a href="../index.html">← WebGPU tests</a></p>
+<h1>Fingerprinting WITHOUT WebGPU: baseline test pages</h1>
+<section>
+<p>These pages use only Web APIs that already ship in ArkWeb today: navigator, screen, Canvas 2D, WebGL, audio, fonts, media,
+WebRTC, storage and so on. <b>None of them uses WebGPU.</b> They show how much a website can already learn about the device and
+browser before WebGPU is enabled. Compare them with the <a href="../index.html">WebGPU test pages</a> to see what WebGPU adds.</p>
+<p>Press <b>Run test</b> on each page. Where a Mate60 reference run exists, the page marks whether this browser gives the same answer.</p>
+</section>
+<div class="scroll"><table>
+<tr><th>Test</th><th>What it checks</th><th>Leak level</th></tr>
+<tr><td><a href="N01_navigator.html"><b>N01</b> Navigator and User-Agent</a></td><td>UA string, Client Hints, platform, CPU cores, memory, languages, plugins</td><td><span class="tag high">High leak</span></td></tr>
+<tr><td><a href="N02_screen_media.html"><b>N02</b> Screen and display settings</a></td><td>Screen size, pixel ratio, color depth, and 20 CSS media-query settings</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="N03_canvas2d.html"><b>N03</b> Canvas 2D fingerprint</a></td><td>Draw text, emoji and shapes; hash the pixels (the classic canvas fingerprint)</td><td><span class="tag high">High leak</span></td></tr>
+<tr><td><a href="N04_webgl_params.html"><b>N04</b> WebGL renderer and parameters</a></td><td>UNMASKED_RENDERER (exact GPU), WebGL limits, extensions, precision</td><td><span class="tag high">High leak</span></td></tr>
+<tr><td><a href="N05_webgl_render.html"><b>N05</b> WebGL rendering and math signature</a></td><td>Render with WebGL, read the pixels back and hash them (no WebGPU)</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="N06_fonts.html"><b>N06</b> Installed fonts</a></td><td>Detect ~70 fonts by measuring text width (no font API needed)</td><td><span class="tag high">High leak</span></td></tr>
+<tr><td><a href="N07_audio.html"><b>N07</b> Audio fingerprint</a></td><td>OfflineAudioContext: oscillator + compressor, sum the output samples</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="N08_js_engine.html"><b>N08</b> JavaScript engine, math and Intl</a></td><td>Math function results, Intl/locale/time zone, engine quirks</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="N09_timers.html"><b>N09</b> Timers and isolation</a></td><td>performance.now / Date resolution, SharedArrayBuffer, JS heap limit</td><td><span class="tag low">Low</span></td></tr>
+<tr><td><a href="N10_media.html"><b>N10</b> Media codecs, hardware decoders and DRM</a></td><td>canPlayType, MediaCapabilities (power-efficient = hardware), EME key systems, TTS voices</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="N11_api_surface.html"><b>N11</b> Web API surface</a></td><td>Which of ~90 Web APIs and CSS features exist (browser build / flags)</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="N12_storage_permissions.html"><b>N12</b> Storage quota and permission states</a></td><td>navigator.storage.estimate (reveals disk size), permission states</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="N13_network_webrtc.html"><b>N13</b> Network, WebRTC and battery</a></td><td>Connection type, WebRTC codecs and ICE candidates (IP leak?), battery</td><td><span class="tag med">Medium</span></td></tr>
+<tr><td><a href="N14_injected_dom.html"><b>N14</b> Browser-injected globals and system styles</a></td><td>Objects the browser adds to pages, default fonts, system colors, scrollbar</td><td><span class="tag high">High leak</span></td></tr>
+<tr><td><a href="N15_text_rendering.html"><b>N15</b> Text and emoji rendering metrics</a></td><td>Exact sizes of emoji and text glyphs in the DOM (sub-pixel)</td><td><span class="tag med">Medium</span></td></tr>
+</table></div>
+<section>
+<h2>Leak levels</h2>
+<p><span class="tag high">High leak</span> identifies the exact device/browser or a strong ID &nbsp;
+<span class="tag med">Medium</span> a strong device/OS signature &nbsp;
+<span class="tag low">Low</span> little extra information</p>
+</section>
+</body>
+</html>

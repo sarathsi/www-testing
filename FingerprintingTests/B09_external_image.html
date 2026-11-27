@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B09 · copyExternalImageToTexture (text and image upload)</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>B09 · copyExternalImageToTexture (text and image upload)</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Draws text (including emoji and Chinese characters), a gradient and an arc into a 2D canvas, then uploads it into GPU textures with <code>queue.copyExternalImageToTexture()</code> in 8 variants (rgba8 / rgba16float, premultiplied or not, sRGB or Display-P3), reads each one back and hashes it. The plain 2D canvas hash is shown for comparison.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Font rendering (installed fonts, anti-aliasing) plus GPU color conversion make these hashes differ between devices, OS versions and browsers. This combines the classic canvas fingerprint with the GPU path.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+runTest('B09', async function () {
+  const { device } = await getDevice();
+  const W = 128, H = 48;
+  // 1. Draw something with text into an ordinary 2D canvas
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  c.style.width = W * 3 + 'px';
+  const g = c.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, W, H);
+  grad.addColorStop(0, 'rgba(255,0,80,0.9)'); grad.addColorStop(1, 'rgba(0,120,255,0.4)');
+  g.fillStyle = grad; g.fillRect(0, 0, W, H);
+  g.font = '18px sans-serif'; g.fillStyle = '#123'; g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 3;
+  g.fillText('WebGPU Fp Åé 😀 中文', 2, 20);
+  g.font = 'italic 13px serif'; g.fillStyle = 'rgba(250,250,0,0.7)';
+  g.fillText('Mate60 ArkWeb ∑∫√', 4, 40);
+  g.beginPath(); g.arc(100, 30, 12, 0, Math.PI * 1.7); g.strokeStyle = 'rgb(0,200,100)'; g.lineWidth = 2.5; g.stroke();
+  note('Source 2D canvas (enlarged):');
+  output().appendChild(c);
+
+  const result = { canvas2d: await sha256(g.getImageData(0, 0, W, H).data) };
+  // 2. Upload it to GPU textures in 8 variants and hash what comes back
+  const rows = [];
+  for (const [format, bytesPerPixel] of [['rgba8unorm', 4], ['rgba16float', 8]]) {
+    for (const premultipliedAlpha of [false, true]) {
+      for (const colorSpace of ['srgb', 'display-p3']) {
+        const key = format + '|pm=' + premultipliedAlpha + '|' + colorSpace;
+        const tex = device.createTexture({ size: [W, H], format,
+          usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+        try {
+          device.queue.copyExternalImageToTexture({ source: c, flipY: false }, { texture: tex, premultipliedAlpha, colorSpace }, [W, H]);
+          result[key] = await sha256(await readTexture(device, tex, W, H, bytesPerPixel));
+        } catch (e) { result[key] = 'THROWS:' + e.message.slice(0, 100); }
+        rows.push({ variant: key, hash: result[key] });
+        tex.destroy();
+      }
+    }
+  }
+  // 3. ImageBitmap as the source
+  const bmp = await createImageBitmap(c, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  const t2 = device.createTexture({ size: [W, H], format: 'rgba8unorm',
+    usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT });
+  device.queue.copyExternalImageToTexture({ source: bmp }, { texture: t2 }, [W, H]);
+  result.imageBitmap = await sha256(await readTexture(device, t2, W, H, 4));
+  rows.unshift({ variant: 'plain 2D canvas getImageData', hash: result.canvas2d });
+  rows.push({ variant: 'ImageBitmap -> rgba8unorm', hash: result.imageBitmap });
+  show('Hashes of the uploaded image', rows);
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B04 · Fragment derivatives</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>B04 · Fragment derivatives</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>A fragment shader computes a wavy function per pixel and outputs its screen-space derivatives (<code>dpdxFine</code>, <code>dpdyFine</code>, <code>dpdxCoarse</code>, <code>dpdyCoarse</code>, <code>fwidth</code>) into a 32-bit float texture, which is read back and hashed.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>How the GPU computes derivatives inside each 2x2 pixel quad, especially "coarse" ones, is implementation specific, so the hash is a small <b>GPU signature</b>.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+// A vertex shader that draws one big triangle covering the whole target.
+const FULLSCREEN_VS = `
+struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
+  var p = array<vec2f, 3>(vec2f(-1.0, -3.0), vec2f(3.0, 1.0), vec2f(-1.0, 1.0));
+  var o: VO;
+  o.pos = vec4f(p[i], 0.0, 1.0);
+  o.uv = vec2f(p[i].x * 0.5 + 0.5, 0.5 - p[i].y * 0.5);
+  return o;
+}`;
+
+const FS = `
+@fragment fn fs(v: VO) -> @location(0) vec4f {
+  let f = sin(v.pos.x * v.pos.y * 0.013) * exp(v.uv.x * 1.7);
+  return vec4f(dpdxFine(f), dpdyFine(f), dpdxCoarse(f), dpdyCoarse(f));
+}
+@fragment fn fs2(v: VO) -> @location(0) vec4f {
+  let g = v.uv * v.uv * 123.456;
+  return vec4f(fwidth(g.x), fwidthFine(g.y), fwidthCoarse(g.x + g.y), dpdx(g.x * g.y));
+}`;
+
+runTest('B04', async function () {
+  const { device } = await getDevice();
+  const W = 32, H = 32;
+  const module = device.createShaderModule({ code: FULLSCREEN_VS + FS });
+  const result = {};
+  for (const entry of ['fs', 'fs2']) {
+    const target = device.createTexture({ size: [W, H], format: 'rgba32float', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+    const pipe = device.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'vs' },
+      fragment: { module, entryPoint: entry, targets: [{ format: 'rgba32float' }] } });
+    const enc = device.createCommandEncoder();
+    const rp = enc.beginRenderPass({ colorAttachments: [{ view: target.createView(), loadOp: 'clear', clearValue: [0, 0, 0, 0], storeOp: 'store' }] });
+    rp.setPipeline(pipe); rp.draw(3); rp.end();
+    device.queue.submit([enc.finish()]);
+    const bytes = await readTexture(device, target, W, H, 16);   // 4 floats x 4 bytes per pixel
+    result[entry] = await sha256(bytes);
+    const f = new Float32Array(bytes);
+    const rows = [];
+    for (let i = 0; i < 4; i++) rows.push({ pixel: i, r: f[i * 4], g: f[i * 4 + 1], b: f[i * 4 + 2], a: f[i * 4 + 3] });
+    show('Shader ' + entry + ': first 4 pixels of row 0   hash = ' + result[entry], rows);
+    if (entry === 'fs') {
+      // Coarse derivatives are usually the same for all 4 pixels of a 2x2 quad.
+      let varies = false;
+      for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) {
+        const a = (y * W + x) * 4, b = (y * W + x + 1) * 4, c = ((y + 1) * W + x) * 4;
+        if (f[a + 2] !== f[b + 2] || f[a + 2] !== f[c + 2]) varies = true;
+      }
+      result.coarseVariesInQuad = varies;
+    }
+  }
+  show('Result', result);
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

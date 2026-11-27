@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B02 · MSAA sample positions and coverage</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>B02 · MSAA sample positions and coverage</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Renders into a 4x multisampled texture and reads every individual sample with a compute shader. It measures (1) the 4 sample positions inside a pixel, (2) which samples a slanted triangle edge covers, and (3) the dither pattern used by <i>alpha-to-coverage</i>.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Sample positions are usually the standard pattern, but the alpha-to-coverage dither pattern is chosen by the driver and differs between GPU vendors, so it is a <b>signature</b>. The grids below show per-pixel bit masks (bit n = sample n covered).</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const RENDER = `
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  var t = array<vec2f, 6>(vec2f(-1.0,-1.0), vec2f(1.0,-1.0), vec2f(-1.0,1.0),
+                          vec2f(-1.0,1.0), vec2f(1.0,-1.0), vec2f(1.0,1.0));
+  return vec4f(t[i], 0.0, 1.0);
+}
+// Runs once per SAMPLE (because it reads sample_index): p.xy is the sample position.
+@fragment fn fsPos(@builtin(position) p: vec4f, @builtin(sample_index) s: u32) -> @location(0) vec4f {
+  return vec4f(fract(p.x), fract(p.y), f32(s) / 8.0, 1.0);
+}
+@vertex fn vsEdge(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  var t = array<vec2f, 3>(vec2f(-0.93, -0.97), vec2f(0.91, -0.31), vec2f(-0.37, 0.95));
+  return vec4f(t[i], 0.0, 1.0);
+}
+@fragment fn fsSolid() -> @location(0) vec4f { return vec4f(1.0, 1.0, 1.0, 1.0); }
+@fragment fn fsA2C(@builtin(position) p: vec4f) -> @location(0) vec4f {
+  return vec4f(1.0, 1.0, 1.0, fract(p.x / 8.0) * 0.5 + fract(p.y / 8.0) * 0.5);
+}`;
+
+// Compute shader that copies all 4 samples of every pixel into a buffer.
+const READ = `
+@group(0) @binding(0) var t: texture_multisampled_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> o: array<vec4f>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) g: vec3u) {
+  let d = textureDimensions(t);
+  if (g.x >= d.x || g.y >= d.y) { return; }
+  for (var s = 0u; s < 4u; s++) { o[(g.y * d.x + g.x) * 4u + s] = textureLoad(t, vec2i(g.xy), i32(s)); }
+}`;
+
+runTest('B02', async function () {
+  const { device } = await getDevice();
+  const W = 8, H = 8;
+  const renderModule = device.createShaderModule({ code: RENDER });
+  const readPipeline = device.createComputePipeline({ layout: 'auto',
+    compute: { module: device.createShaderModule({ code: READ }), entryPoint: 'main' } });
+
+  // Draws with the given shaders into a 4x MSAA texture and returns all samples as floats.
+  async function drawAndReadSamples(format, vsEntry, fsEntry, vertexCount, multisampleExtra) {
+    const tex = device.createTexture({ size: [W, H], format, sampleCount: 4,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    const pipeline = device.createRenderPipeline({ layout: 'auto',
+      vertex: { module: renderModule, entryPoint: vsEntry },
+      fragment: { module: renderModule, entryPoint: fsEntry, targets: [{ format }] },
+      multisample: Object.assign({ count: 4 }, multisampleExtra || {}) });
+    const out = storageBuffer(device, W * H * 4 * 16);
+    const enc = device.createCommandEncoder();
+    const rp = enc.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear',
+      clearValue: [0, 0, 0, 0], storeOp: 'store' }] });
+    rp.setPipeline(pipeline); rp.draw(vertexCount); rp.end();
+    const cp = enc.beginComputePass();
+    cp.setPipeline(readPipeline);
+    cp.setBindGroup(0, device.createBindGroup({ layout: readPipeline.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: tex.createView() }, { binding: 1, resource: { buffer: out } }] }));
+    cp.dispatchWorkgroups(1, 1); cp.end();
+    device.queue.submit([enc.finish()]);
+    return new Float32Array(await readBuffer(device, out, W * H * 4 * 16));
+  }
+  // Builds the per-pixel sample bitmask from the alpha channel of each sample.
+  function masks(samples, threshold) {
+    const list = [];
+    for (let px = 0; px < W * H; px++) {
+      let m = 0;
+      for (let s = 0; s < 4; s++) if (samples[(px * 4 + s) * 4 + 3] > threshold) m |= 1 << s;
+      list.push(m);
+    }
+    return list;
+  }
+  function grid(list) {
+    const rows = [];
+    for (let y = 0; y < H; y++) { const r = { row: y }; for (let x = 0; x < W; x++) r['x' + x] = list[y * W + x]; rows.push(r); }
+    return rows;
+  }
+
+  const pos = await drawAndReadSamples('rgba16float', 'vs', 'fsPos', 6);
+  const samplePositions = [];
+  for (let s = 0; s < 4; s++) samplePositions.push([+pos[s * 4].toFixed(4), +pos[s * 4 + 1].toFixed(4)]);
+  show('4x MSAA sample positions inside a pixel (x, y)', samplePositions.map((p, i) => ({ sample: i, x: p[0], y: p[1] })));
+
+  const edgeMask = masks(await drawAndReadSamples('rgba8unorm', 'vsEdge', 'fsSolid', 3), 0.5);
+  show('Triangle edge coverage mask per pixel (0..15)', grid(edgeMask));
+  const a2cMask = masks(await drawAndReadSamples('rgba8unorm', 'vs', 'fsA2C', 6, { alphaToCoverageEnabled: true }), 0);
+  show('Alpha-to-coverage mask per pixel (driver-chosen dither)', grid(a2cMask));
+
+  const result = {
+    samplePositions,
+    edgeCoverageHash: await sha256(new Uint8Array(edgeMask)),
+    alphaToCoverageHash: await sha256(new Uint8Array(a2cMask)),
+  };
+  show('Hashes', result);
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

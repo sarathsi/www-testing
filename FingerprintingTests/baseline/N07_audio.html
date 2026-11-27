@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>N07 · Audio fingerprint</title>
+<link rel="stylesheet" href="../lib/style.css">
+<script src="../lib/helpers.js"></script>
+<script src="../lib/mate60_baseline.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>N07 · Audio fingerprint</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Renders a 10 kHz triangle wave through a dynamics compressor in an <code>OfflineAudioContext</code> (no sound is played) and sums the output samples — the standard audio fingerprint used by FingerprintJS. Also reads the audio output properties (sample rate, channel count).</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>The tiny floating-point differences in the audio DSP code (CPU, compiler, SIMD path) give a value that is stable per device type and browser build. No permission and no sound needed.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (baseline reference run)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+runTest('N07', async function () {
+  const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const ctx = new OfflineCtx(1, 5000, 44100);
+  const osc = ctx.createOscillator();
+  osc.type = 'triangle';
+  osc.frequency.value = 10000;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -50; comp.knee.value = 40; comp.ratio.value = 12; comp.attack.value = 0; comp.release.value = 0.25;
+  osc.connect(comp); comp.connect(ctx.destination);
+  osc.start(0);
+  const buffer = await ctx.startRendering();          // renders offline, nothing is played
+  const samples = buffer.getChannelData(0);
+  let sum = 0;
+  for (let i = 4500; i < 5000; i++) sum += Math.abs(samples[i]);
+  const result = {
+    compressorSum: sum,                                 // the classic "audio fingerprint" number
+    samplesHash: await sha256(samples),
+  };
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    result.sampleRate = ac.sampleRate;
+    result.maxChannelCount = ac.destination.maxChannelCount;
+    result.baseLatency = ac.baseLatency;
+    ac.close();
+  } catch (e) { result.audioContext = 'THROWS: ' + e.message; }
+  show('Audio fingerprint', result);
+  return result;
+});
+</script>
+</body>
+</html>

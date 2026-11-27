@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B12 · Subgroup operations</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>B12 · Subgroup operations</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>If the optional <code>subgroups</code> feature exists, runs a compute shader that records the subgroup size, which lane each thread gets, a ballot pattern and two float reductions. Otherwise it reports "not supported".</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Subgroup width (8, 16, 32, 64) and the order of float additions inside a reduction are hardware properties. On the Mate60 the feature is absent, which is itself a fingerprint bit.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const CODE = (wg) => `
+enable subgroups;
+@group(0) @binding(0) var<storage, read_write> O: array<u32>;
+@group(0) @binding(1) var<storage, read_write> F: array<f32>;
+@compute @workgroup_size(${wg}) fn main(@builtin(local_invocation_index) li: u32,
+    @builtin(subgroup_size) ss: u32, @builtin(subgroup_invocation_id) sid: u32,
+    @builtin(workgroup_id) wg: vec3u) {
+  let i = wg.x * ${wg}u + li;
+  let b = subgroupBallot((li % 3u) == 0u);
+  O[i * 4u + 0u] = ss;
+  O[i * 4u + 1u] = sid;
+  O[i * 4u + 2u] = b.x;
+  O[i * 4u + 3u] = subgroupBroadcastFirst(li);
+  let v = 1.1 / f32(li + 1u);
+  F[i * 2u + 0u] = subgroupAdd(v);
+  F[i * 2u + 1u] = subgroupExclusiveMul(1.0 + v * 0.01);
+}`;
+
+runTest('B12', async function () {
+  const { adapter, device, features } = await getDevice(['subgroups']);
+  if (!features.includes('subgroups')) {
+    note('The subgroups feature is NOT supported here. That fact is the result.');
+    device.destroy();
+    return { supported: false, adapterHas: Array.from(adapter.features).filter(f => f.includes('subgroup')) };
+  }
+  const result = { supported: true };
+  for (const wg of [64, 128, 256]) {
+    if (wg > device.limits.maxComputeInvocationsPerWorkgroup) continue;
+    const n = wg * 4;
+    const O = storageBuffer(device, n * 16), F = storageBuffer(device, n * 8);
+    await runCompute(device, CODE(wg), [O, F], 4);
+    const o = new Uint32Array(await readBuffer(device, O, n * 16));
+    const f = new Float32Array(await readBuffer(device, F, n * 8));
+    const sizes = new Set();
+    for (let i = 0; i < n; i++) sizes.add(o[i * 4]);
+    result['wg' + wg] = {
+      subgroupSizes: Array.from(sizes).sort((a, b) => a - b),
+      laneMapHash: await sha256(o.filter((_, k) => k % 4 === 1)),
+      ballotHash: await sha256(o.filter((_, k) => k % 4 === 2)),
+      reduceHash: await sha256(f),
+    };
+    show('Workgroup size ' + wg, result['wg' + wg]);
+  }
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C03 · Workgroup scheduling and GPU size</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>C03 · Workgroup scheduling and GPU size</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Dispatches 1024 workgroups. Each workgroup takes a "ticket" from an atomic counter when it starts (dispatch order) and increments an "active" counter while it runs. The maximum of the active counter is how many workgroups the GPU runs <b>at the same time</b>. This is repeated 5 times for 3 workgroup sizes.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>The number of simultaneously running workgroups depends on the number of GPU cores and their size, so it reveals the hardware configuration even though the GPU name is hidden. On the Mate60: 128 workgroups of 32/64 threads, or 64 of 256 threads.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const CODE = (wg, iter) => `
+@group(0) @binding(0) var<storage, read_write> C: array<atomic<u32>, 4>;   // 0 = ticket, 1 = active, 2 = max active
+@group(0) @binding(1) var<storage, read_write> T: array<u32>;              // ticket of each workgroup
+@group(0) @binding(2) var<storage, read_write> D: array<f32>;              // dummy output
+var<workgroup> wt: u32;
+@compute @workgroup_size(${wg}) fn main(@builtin(workgroup_id) w: vec3u, @builtin(local_invocation_index) li: u32) {
+  if (li == 0u) {
+    wt = atomicAdd(&C[0], 1u);
+    let a = atomicAdd(&C[1], 1u) + 1u;
+    atomicMax(&C[2], a);
+  }
+  workgroupBarrier();
+  var x = f32(li) * 0.001;
+  for (var k = 0u; k < ${iter}u; k++) { x = fma(x, 1.0001, 0.0001); }   // keep the core busy
+  workgroupBarrier();
+  if (li == 0u) { atomicSub(&C[1], 1u); T[w.x] = wt; }
+  D[w.x * ${wg}u + li] = x;
+}`;
+
+runTest('C03', async function () {
+  const { device } = await getDevice();
+  const NWG = 1024;
+  const result = {};
+  const rows = [];
+  for (const wg of [32, 64, 256]) {
+    const maxes = [], inOrder = [];
+    for (let trial = 0; trial < 5; trial++) {
+      const C = storageBuffer(device, 16), T = storageBuffer(device, NWG * 4), D = storageBuffer(device, NWG * wg * 4);
+      await runCompute(device, CODE(wg, 4000), [C, T, D], NWG);
+      const c = new Uint32Array(await readBuffer(device, C, 16));
+      const t = new Uint32Array(await readBuffer(device, T, NWG * 4));
+      maxes.push(c[2]);
+      let same = 0;
+      for (let i = 0; i < NWG; i++) if (t[i] === i) same++;
+      inOrder.push(same / NWG);
+      if (trial === 0) note('Workgroup size ' + wg + ': first 24 tickets (start order) = ' + Array.from(t.subarray(0, 24)).join(','));
+    }
+    const median = maxes.slice().sort((a, b) => a - b)[2];
+    const inOrderMedian = inOrder.slice().sort((a, b) => a - b)[2];
+    result['wg' + wg] = { maxConcurrentMedian: median, inOrderFractionRounded: +inOrderMedian.toFixed(2) };
+    rows.push({ 'workgroup size': wg, 'max at the same time (5 trials)': maxes.join(', '), median,
+                'threads at once': median * wg, 'in dispatch order': inOrderMedian.toFixed(2) });
+  }
+  show('Concurrently running workgroups', rows);
+  device.destroy();
+  return result;
+});
+</script>
+</body>
+</html>

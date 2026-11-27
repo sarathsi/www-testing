@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C05 · Shader compile timing (cache)</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>C05 · Shader compile timing (cache)</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Compiles one FIXED shader (the same text every time) and several NOVEL shaders (with a random number inside, so never compiled before) and measures how long <code>createComputePipelineAsync()</code> takes. If the fixed shader is much faster on its first compile in this page, it came from a <b>persistent shader cache</b> filled by an earlier visit.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>The first time you open this page the fixed shader is slow; on later visits (even after restarting the browser) it is fast. A site can use this to recognise a returning visitor without cookies. See C07 for the full experiment.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+const body = (c) => `
+@group(0) @binding(0) var<storage, read_write> o: array<f32>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
+  var x = f32(g.x) * ${c};
+  for (var k = 0u; k < 64u; k++) { x = sin(x) * cos(x + ${c}) + exp2(-abs(x)); }
+  o[g.x] = x;
+}`;
+
+async function timeCompile(device, code) {
+  const t0 = performance.now();
+  const module = device.createShaderModule({ code });
+  await device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+  return performance.now() - t0;
+}
+
+runTest('C05', async function () {
+  const { device } = await getDevice();
+  const FIXED = body('1.2345678');   // same text on every visit
+  const fixedFirst = await timeCompile(device, FIXED);
+  const fixedRepeat = [];
+  for (let i = 0; i < 5; i++) fixedRepeat.push(await timeCompile(device, FIXED));
+  const novel = [];
+  for (let i = 0; i < 5; i++) novel.push(await timeCompile(device, body((Math.random() * 1000 + 1).toFixed(7))));
+  const novelMedian = stats(novel).median;
+  const info = { 'fixed shader, first compile (ms)': +fixedFirst.toFixed(1),
+                 'fixed shader, repeated (median ms)': stats(fixedRepeat).median,
+                 'novel shaders (median ms)': novelMedian,
+                 'ratio first/novel': +(fixedFirst / novelMedian).toFixed(2),
+                 'came from persistent cache?': fixedFirst < 0.5 * novelMedian ? 'YES (seen before)' : 'no (cold)' };
+  show('Compile times', info);
+  note('Reload the page or restart the browser and run again: the first compile of the fixed shader becomes fast.');
+  device.destroy();
+  return {};
+});
+</script>
+</body>
+</html>

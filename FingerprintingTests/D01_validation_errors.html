@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>D01 · Validation error messages</title>
+<link rel="stylesheet" href="lib/style.css">
+<script src="lib/helpers.js"></script>
+<script src="lib/mate60_results.js"></script>
+</head>
+<body>
+<p><a href="index.html">← All tests</a></p>
+<h1>D01 · Validation error messages</h1>
+
+<section>
+<h2>What this test does</h2>
+<p>Makes 18 deliberate mistakes (wrong buffer usage, misaligned copy, too-large texture, bad shader, ...) and shows the exact error message WebGPU reports for each. It also scans the messages for words like Vulkan, GLES, Mali, Maleoon, driver, or hex addresses.</p>
+</section>
+
+<section class="leak">
+<h2>What leaks / why it matters</h2>
+<p>Error messages that mention the backend (Vulkan / OpenGL ES), the driver or hardware would leak information. On the Mate60 no message leaked such words (protected). The wording still reveals the Dawn/Chromium version.</p>
+</section>
+
+<button id="run">▶ Run test</button>
+<div id="output"></div>
+
+<details>
+<summary>Result on Mate60 (automated run, 2026-11-19)</summary>
+<div id="mate60"></div>
+</details>
+
+<details>
+<summary>Key code (the test script of this page)</summary>
+<pre id="code"></pre>
+</details>
+
+<script class="test">
+// Words that would indicate a leak of backend / driver / hardware details
+const LEAK = /vulkan|\bvk[A-Z_]|vk_|gles|opengl|egl|mali|maleoon|adreno|powervr|huawei|hisilicon|driver|spir-?v|0x[0-9a-f]{4,}/i;
+
+runTest('D01', async function () {
+  const { device } = await getDevice();
+  const U = GPUBufferUsage, T = GPUTextureUsage;
+  const okModule = device.createShaderModule({ code: `
+@group(0) @binding(0) var<storage, read_write> o: array<u32>;
+@compute @workgroup_size(1) fn main() { o[0] = 1u; }
+@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0); }
+@fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }` });
+
+  // Each entry is one deliberate mistake.
+  const mistakes = {
+    mappedAtCreationUnaligned: () => device.createBuffer({ size: 3, usage: U.MAP_WRITE, mappedAtCreation: true }),
+    zeroSizeTexture: () => device.createTexture({ size: [0, 0], format: 'rgba8unorm', usage: T.TEXTURE_BINDING }),
+    hugeTexture: () => device.createTexture({ size: [65536, 65536], format: 'rgba8unorm', usage: T.TEXTURE_BINDING }),
+    msaaRgba32float: () => device.createTexture({ size: [4, 4], format: 'rgba32float', sampleCount: 4, usage: T.RENDER_ATTACHMENT }),
+    bindGroupWrongUsage: () => {
+      const p = device.createComputePipeline({ layout: 'auto', compute: { module: okModule, entryPoint: 'main' } });
+      const b = device.createBuffer({ size: 16, usage: U.UNIFORM });   // UNIFORM, but the shader wants STORAGE
+      device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: b } }] });
+    },
+    writeBufferMisaligned: () => device.queue.writeBuffer(device.createBuffer({ size: 16, usage: U.COPY_DST }), 3, new Uint8Array(4)),
+    mapNonMappable: async () => { await device.createBuffer({ size: 16, usage: U.STORAGE }).mapAsync(GPUMapMode.READ); },
+    missingEntryPoint: () => device.createComputePipeline({ layout: 'auto', compute: { module: okModule, entryPoint: 'nope' } }),
+    renderTargetIntoDepthFormat: () => device.createRenderPipeline({ layout: 'auto', vertex: { module: okModule, entryPoint: 'vs' },
+      fragment: { module: okModule, entryPoint: 'fs', targets: [{ format: 'depth32float' }] } }),
+    dispatchTooLarge: () => {
+      const p = device.createComputePipeline({ layout: 'auto', compute: { module: okModule, entryPoint: 'main' } });
+      const b = device.createBuffer({ size: 16, usage: U.STORAGE });
+      const enc = device.createCommandEncoder(); const c = enc.beginComputePass();
+      c.setPipeline(p);
+      c.setBindGroup(0, device.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: b } }] }));
+      c.dispatchWorkgroups(70000); c.end(); device.queue.submit([enc.finish()]);
+    },
+    bytesPerRowUnaligned: () => {
+      const t = device.createTexture({ size: [4, 4], format: 'rgba8unorm', usage: T.COPY_SRC });
+      const b = device.createBuffer({ size: 4096, usage: U.COPY_DST });
+      const enc = device.createCommandEncoder();
+      enc.copyTextureToBuffer({ texture: t }, { buffer: b, bytesPerRow: 16 }, [4, 4]);
+      device.queue.submit([enc.finish()]);
+    },
+    hugeBuffer: () => device.createBuffer({ size: 2 ** 40, usage: U.STORAGE }),
+    nearLimitBuffer: () => device.createBuffer({ size: device.limits.maxBufferSize, usage: U.STORAGE }),
+    resubmit: () => { const cb = device.createCommandEncoder().finish(); device.queue.submit([cb]); device.queue.submit([cb]); },
+    badSampler: () => device.createSampler({ maxAnisotropy: 0 }),
+    drawNoPipeline: () => {
+      const t = device.createTexture({ size: [4, 4], format: 'rgba8unorm', usage: T.RENDER_ATTACHMENT });
+      const enc = device.createCommandEncoder();
+      const p = enc.beginRenderPass({ colorAttachments: [{ view: t.createView(), loadOp: 'clear', storeOp: 'store' }] });
+      p.draw(3); p.end(); device.queue.submit([enc.finish()]);
+    },
+    badShader: () => device.createShaderModule({ code: 'fn main( { let x = ; }' }),
+    destroyedBufferUse: () => {
+      const b = device.createBuffer({ size: 16, usage: U.COPY_DST }); b.destroy();
+      device.queue.writeBuffer(b, 0, new Uint8Array(4));
+    },
+  };
+
+  const messages = {};
+  const rows = [];
+  let leakCount = 0;
+  for (const name of Object.keys(mistakes)) {
+    // Error scopes are a stack: out-of-memory, internal, then validation on top.
+    device.pushErrorScope('out-of-memory');
+    device.pushErrorScope('internal');
+    device.pushErrorScope('validation');
+    let thrown = null;
+    try { await mistakes[name](); } catch (e) { thrown = String(e.message || e); }
+    const validation = await device.popErrorScope();
+    const internal = await device.popErrorScope();
+    const oom = await device.popErrorScope();
+    const rec = { validation: validation && validation.message, thrown, internal: internal && internal.message, oom: oom && oom.message };
+    messages[name] = rec;
+    const text = rec.validation || rec.thrown || rec.internal || rec.oom || '(no error)';
+    const leak = Object.values(rec).some(s => s && LEAK.test(s));
+    if (leak) leakCount++;
+    rows.push({ mistake: name, 'error message (first line)': text.split('\n')[0], 'leaks driver words?': leak ? 'YES' : 'no' });
+  }
+  show('Error messages', rows, null, { highlight: r => r['leaks driver words?'] === 'YES' });
+  device.destroy();
+  return { messages, leakCount };
+});
+</script>
+</body>
+</html>
